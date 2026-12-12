@@ -536,10 +536,10 @@
                 <th class="c-chev" aria-hidden="true"></th>
               </tr>
               <tr class="par-row">
-                <td></td><td class="c-player">Par</td><td></td>${multi ? '<td class="c-today"></td>' : ""}<td></td>${skinsBy ? "<td></td>" : ""}
+                <td class="c-pos"></td><td class="c-player">Par</td><td class="c-topar"></td>${multi ? '<td class="c-today"></td>' : ""}<td class="c-thru"></td>${skinsBy ? '<td class="c-skins"></td>' : ""}
                 ${viewNines(view, (k, a) => { const np = t.pars.slice(a, a + 9); return `${np.map((p) => `<td class="hc">${p}</td>`).join("")}<td class="hc c-sub">${sum(np)}</td>`; })}
                 ${multi ? Array.from({ length: roundCount() }, (_, k) => `<td class="c-rd">${sum(t.pars.slice(k * roundLen(), (k + 1) * roundLen()))}</td>`).join("") : ""}
-                <td class="c-tot">${coursePar}</td><td></td>
+                <td class="c-tot">${coursePar}</td><td class="c-chev"></td>
               </tr>
             </thead>
             <tbody>
@@ -715,7 +715,7 @@
         <div class="hl">
           <span class="hl-label">On course</span>
           <span class="hl-num">${started.length - finished}</span>
-          <span class="hl-foot">${finished} finished · ${rows.length - started.length} yet to start</span>
+          <span class="hl-foot">${finished} finished<span class="tab-long"> · ${rows.length - started.length} yet to start</span><span class="tab-short">, ${rows.length - started.length} to start</span></span>
         </div>
         <div class="hl">
           <span class="hl-label">Birdies</span>
@@ -723,9 +723,9 @@
           <span class="hl-foot">${eagles ? `plus ${eagles} eagle${eagles > 1 ? "s" : ""}` : "across the field"}</span>
         </div>
         <div class="hl">
-          <span class="hl-label">Toughest hole</span>
+          <span class="hl-label"><span class="tab-long">Toughest hole</span><span class="tab-short">Toughest</span></span>
           <span class="hl-num">${toughest ? toughest.hole : "–"}</span>
-          <span class="hl-foot">${toughest ? `plays ${toughest.avg >= 0 ? "+" : ""}${toughest.avg.toFixed(2)} to par` : "no scores yet"}</span>
+          <span class="hl-foot">${toughest ? `plays ${toughest.avg >= 0 ? "+" : ""}${toughest.avg.toFixed(2)}<span class="tab-long"> to par</span>` : "no scores yet"}</span>
         </div>
       </div>`;
   }
@@ -1027,8 +1027,14 @@
   // The race: each team's running score hole by hole, better scores at the top.
   function raceChart(rc, width) {
     const W = Math.max(300, Math.round(width)), narrow = W < 520, H = narrow ? 290 : 340;
-    const pillW = (s) => Math.round((s.u.name.slice(0, 10).length + fmtToPar(s.end.v).length + 1) * (narrow ? 6.6 : 7.2) + 24);
-    const m = { l: 34, r: Math.min(narrow ? 92 : 128, Math.max(...rc.series.map(pillW), 60) + 14), t: 26, b: 34 };
+    // Phones: the legend pills above carry full names, so finish badges shrink to a monogram + score
+    // (score only if two monograms would collide) and never truncate against the card edge.
+    const mono = (n) => { const w = n.trim().split(/\s+/); return (w.length > 1 ? w[0][0] + w[1][0] : n.trim().slice(0, 2)).toUpperCase(); };
+    const monos = rc.series.map((s) => mono(s.u.name));
+    const useMono = narrow && new Set(monos).size === monos.length;
+    const badgeName = (s) => (!narrow ? (s.u.name.length > 10 ? s.u.name.slice(0, 9) + "…" : s.u.name) : useMono ? mono(s.u.name) : "");
+    const pillW = (s) => { const n = badgeName(s); return Math.round(((n ? n.length + 1 : 0) + fmtToPar(s.end.v).length) * (narrow ? 7 : 7.2) + (narrow ? 18 : 24)); };
+    const m = { l: 34, r: Math.min(narrow ? 92 : 128, Math.max(...rc.series.map(pillW), narrow ? 36 : 60) + (narrow ? 22 : 14)), t: 26, b: 34 };
     const pw = W - m.l - m.r, ph = H - m.t - m.b;
     const vs = rc.series.flatMap((s) => s.pts.map((p) => p.v));
     let lo = Math.min(0, ...vs), hi = Math.max(0, ...vs);
@@ -1036,12 +1042,20 @@
     lo -= 0.35; hi += 0.35; // breathing room so lanes and rings don't touch the edges
     const x = (h) => m.l + (h / rc.len) * pw;
     const y = (v) => m.t + ((v - lo) / (hi - lo)) * ph;
-    // Tie lanes: teams level after a hole run side by side (about 2px apart) instead of covering each other.
+    // Tie lanes: teams level over 2+ consecutive holes run side by side (about 2px apart) instead of
+    // covering each other. A team merely passing through another's score for one hole doesn't split
+    // them, so a steady par streak stays dead straight.
     const lane = new Map();
+    const vAt = (s, h) => s.pts.find((q) => q.h === h)?.v;
+    const level = (a, b, h) => { const va = vAt(a, h); return va != null && va === vAt(b, h); };
     for (let h = 0; h <= rc.len; h++) {
       const groups = new Map();
-      rc.series.forEach((s) => { const p = s.pts.find((q) => q.h === h); if (p) groups.set(p.v, [...(groups.get(p.v) || []), s]); });
-      groups.forEach((g) => g.sort((a, b) => a.slot - b.slot).forEach((s, k) => lane.set(`${s.u.id}:${h}`, (k - (g.length - 1) / 2) * 2.25)));
+      rc.series.forEach((s) => { const v = vAt(s, h); if (v != null) groups.set(v, [...(groups.get(v) || []), s]); });
+      groups.forEach((g) => {
+        const held = g.filter((s) => g.some((o) => o !== s && (level(s, o, h - 1) || level(s, o, h + 1))));
+        if (held.length < 2) return;
+        held.sort((a, b) => a.slot - b.slot).forEach((s, k) => lane.set(`${s.u.id}:${h}`, (k - (held.length - 1) / 2) * 2.25));
+      });
     }
     const py = (s, p) => y(p.v) + (lane.get(`${s.u.id}:${p.h}`) || 0);
     // Grid: hairlines, a firmer even-par line, red under-par labels, the turn, a tick for every hole.
@@ -1074,7 +1088,8 @@
       const path = monotonePath(pts);
       const lead = s.u.id === leadId;
       const by = badgeY.get(s.u.id), bx = m.l + pw + 10, w = pillW(s);
-      const label = `${esc(s.u.name.length > 10 ? s.u.name.slice(0, 9) + "…" : s.u.name)} <tspan class="rc-badge-score">${fmtToPar(s.end.v)}</tspan>`;
+      const bn = badgeName(s);
+      const label = `${bn ? `${esc(bn)} ` : ""}<tspan class="rc-badge-score">${fmtToPar(s.end.v)}</tspan>`;
       const changes = rc.changes.filter((c) => c.s.u.id === s.u.id).map((c) => {
         const cy = py(s, { h: c.h, v: c.v });
         return `<g class="rc-change"><circle cx="${x(c.h)}" cy="${cy}" r="10.5" style="fill:${s.color}" class="rc-halo"/><circle cx="${x(c.h)}" cy="${cy}" r="6.5" style="stroke:${s.color}" class="rc-ring"/><title>Hole ${c.h}: ${esc(s.u.name)} takes the lead</title></g>`;
@@ -1086,7 +1101,7 @@
         <path class="rc-connector" d="M${pts[pts.length - 1].x + 4},${pts[pts.length - 1].y}C${bx - 6},${pts[pts.length - 1].y},${bx - 10},${by},${bx},${by}" style="stroke:${s.color}"/>
         <circle class="rc-endpoint" cx="${pts[pts.length - 1].x}" cy="${pts[pts.length - 1].y}" r="3.5" style="fill:${s.color}"/>
         <rect class="rc-badge" x="${bx}" y="${by - 10}" width="${w}" height="20" rx="10" style="fill:${s.color}"/>
-        <text class="rc-badge-text" x="${bx + w / 2}" y="${by + 4}" text-anchor="middle" style="fill:${teamVar(s.slot, "-on")}">${label}</text>
+        <text class="rc-badge-text" x="${bx + w / 2}" y="${by + 4}" text-anchor="middle" style="fill:${teamVar(s.slot, "-on")}">${label}<title>${esc(s.u.name)} ${fmtToPar(s.end.v)}</title></text>
       </g>`;
     }).join("");
     const lead = rc.series.find((s) => s.u.id === leadId);
@@ -1118,7 +1133,13 @@
     const headline = tiedTop.length > 1
       ? `${tiedTop.map((c) => esc(c.u.name)).join(" and ")} share the lead at ${fmtToPar(first.after)}`
       : `${esc(first.u.name)} ${multi && rc.rd < roundCount() - 1 ? "leads" : "is on top"} at ${fmtToPar(first.after)}${second ? `, ${second.after - first.after} ahead of ${esc(second.u.name)}` : ""}`;
-    const holeRow = (hh) => `<li><span class="sk-hole"><b>${hh.j + 1}</b><small>Par ${hh.par}</small></span><span class="rc-hole-avg ${hh.avg > 0 ? "tp-over" : hh.avg < 0 ? "tp-under" : "tp-even"}">${hh.avg > 0 ? "+" : ""}${hh.avg.toFixed(2)}</span><span class="muted-inline">avg to par</span></li>`;
+    // Holes by how they played: medallion, a bar scaled to the widest swing either way, the average.
+    const maxAvg = Math.max(0.01, ...[...rc.toughest, ...rc.easiest].map((hh) => Math.abs(hh.avg)));
+    const holeRow = (hh) => `<li>
+      <span class="rc-med"><b>${hh.j + 1}</b><small>Par ${hh.par}</small></span>
+      <span class="rc-bar ${hh.avg > 0 ? "over" : "under"}" aria-hidden="true"><i style="width:${Math.max(6, Math.round((Math.abs(hh.avg) / maxAvg) * 100))}%"></i></span>
+      <span class="rc-val ${hh.avg > 0 ? "over" : "under"}">${hh.avg > 0 ? "+" : ""}${hh.avg.toFixed(2)}<small>avg</small></span>
+    </li>`;
     el.innerHTML = `
       <div class="recap">
         ${avail.length > 1 ? `<div class="chips" role="tablist" aria-label="Round">${avail.map((k) => `<button type="button" role="tab" class="chip" data-recap="${k}" aria-selected="${k === rc.rd}">Round ${k + 1}</button>`).join("")}</div>` : ""}
@@ -1148,10 +1169,14 @@
           </table>
         </div>
         <div class="recap-holes">
-          <div><h3 class="feed-title">Toughest holes</h3><ol class="sk-holes">${rc.toughest.map(holeRow).join("") || `<li class="sk-open"><span class="sk-text muted-inline">No hole played over par.</span></li>`}</ol></div>
-          <div><h3 class="feed-title">Easiest holes</h3><ol class="sk-holes">${rc.easiest.map(holeRow).join("") || `<li class="sk-open"><span class="sk-text muted-inline">No hole played under par.</span></li>`}</ol></div>
+          <section class="rc-card"><h3 class="rc-card-title">Toughest holes</h3><ol class="rc-stat">${rc.toughest.map(holeRow).join("") || `<li class="rc-none">No hole played over par.</li>`}</ol></section>
+          <section class="rc-card"><h3 class="rc-card-title">Easiest holes</h3><ol class="rc-stat">${rc.easiest.map(holeRow).join("") || `<li class="rc-none">No hole played under par.</li>`}</ol></section>
         </div>
-        ${rc.shots.length ? `<h3 class="feed-title">Shots of the round</h3><ol class="sk-holes">${rc.shots.map((sh) => `<li class="sk-won"><span class="sk-hole"><b>${sh.j + 1}</b><small>Par ${sh.par}</small></span><span class="sk-text"><b>${esc(sh.u.name)}</b> made ${resultName(sh.x, sh.par).toLowerCase()}</span><span class="sk-badge won">${sh.x}</span></li>`).join("")}</ol>` : ""}
+        ${rc.shots.length ? `<section class="rc-card rc-shots"><h3 class="rc-card-title">Shots of the round</h3><ol class="rc-stat">${rc.shots.map((sh) => `<li>
+          <span class="rc-med"><b>${sh.j + 1}</b><small>Par ${sh.par}</small></span>
+          <span class="rc-shot-text">${teamFormat() ? teamDot(sh.u.id) : ""}<b>${esc(sh.u.name)}</b> made ${resultName(sh.x, sh.par).toLowerCase()}</span>
+          <span class="feed-mark"><span class="sc ${scoreClass(sh.x, sh.par)}">${sh.x}</span></span>
+        </li>`).join("")}</ol></section>` : ""}
       </div>`;
     el.querySelectorAll("[data-recap]").forEach((b) => b.addEventListener("click", () => { S.recapRound = +b.dataset.recap; renderRecap(); }));
     const wrap = $("#rc-wrap", el);
@@ -1267,6 +1292,9 @@
     const high = value > par + 3;
     quick.push(`<button type="button" class="quick r-double${high ? " on" : ""}" data-more ${locked || value >= 20 ? "disabled" : ""} aria-label="${high ? `${value}, tap to add a stroke` : "Higher score"}"><b>${high ? value : `${par + 4}+`}</b><small>${high ? "Tap +1" : "More"}</small></button>`);
     const suggest = saved == null && S.play.draft == null;
+    const heroKey = `${card.id}:${h}`;
+    const pop = S.play.heroKey === heroKey && S.play.heroVal !== value;
+    S.play.heroKey = heroKey; S.play.heroVal = value;
 
     el.innerHTML = `
       <div class="play">
@@ -1307,7 +1335,7 @@
             </div>
           </div>
 
-          <div class="hero-score${suggest ? " is-suggest" : ""}" aria-live="polite">
+          <div class="hero-score${suggest ? " is-suggest" : ""}${pop ? " pop" : ""}" aria-live="polite">
             <span class="sc ${scoreClass(value, par)} hero-mark">${value}</span>
             <span class="hero-name">${resultName(value, par)}${suggest ? "<small>Tap your score</small>" : saved != null && S.play.draft == null ? "<small>Saved</small>" : ""}</span>
           </div>

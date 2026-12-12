@@ -388,6 +388,9 @@
 
   // ---------- views ----------
   function renderView(entering) {
+    // A race replay in progress holds live redraws of its page until it finishes (or is stopped).
+    if (!entering && S.state && ((S.view === "recap" && S.rcReplay?.active) || (S.view === "tv" && S.tvReplay?.running))) { S.replayPending = true; return; }
+    if (entering && S.view === "tv") S.tvLastPanel = null; // the first TV draw opens with a replay
     if (!S.state) {
       const el = $(`#view-${S.view}`);
       if (el && !el.innerHTML) el.innerHTML = `<div class="loading"><span class="spinner"></span> Loading the leaderboard…</div>`;
@@ -1175,7 +1178,7 @@
       const label = `${bn ? `${esc(bn)} ` : ""}<tspan class="rc-badge-score">${fmtToPar(s.end.v)}</tspan>`;
       const changes = rc.changes.filter((c) => c.s.u.id === s.u.id).map((c) => {
         const cy = py(s, { h: c.h, v: c.v });
-        return `<g class="rc-change"><circle cx="${x(c.h)}" cy="${cy}" r="10.5" style="fill:${s.color}" class="rc-halo"/><circle cx="${x(c.h)}" cy="${cy}" r="6.5" style="stroke:${s.color}" class="rc-ring"/><title>Hole ${c.h}: ${esc(s.u.name)} takes the lead</title></g>`;
+        return `<g class="rc-change" data-h="${c.h}"><circle cx="${x(c.h)}" cy="${cy}" r="10.5" style="fill:${s.color}" class="rc-halo"/><circle cx="${x(c.h)}" cy="${cy}" r="6.5" style="stroke:${s.color}" class="rc-ring"/><title>Hole ${c.h}: ${esc(s.u.name)} takes the lead</title></g>`;
       }).join("");
       return `<g class="rc-series${lead ? " rc-lead" : ""}" data-id="${s.u.id}">
         ${lead ? `<path class="rc-wash" d="${path}L${pts[pts.length - 1].x},${m.t + ph}L${pts[0].x},${m.t + ph}Z"/>` : ""}
@@ -1202,8 +1205,146 @@
     // (geometry for the scrubber is read back off the SVG: see renderRecap)
   }
 
+  // ----- Race replay -----
+  // Re-runs a drawn race chart from the first tee: the lines grow hole by hole, each team's pill rides
+  // the front of its line with its score at that moment, and lead-change rings pop as they happen. It
+  // animates the SVG raceChart already drew, so the scale and lanes never shift; stop() puts the
+  // finished chart back exactly as it was.
+  const reduceMotion = () => !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+  let replaySeq = 0;
+  function raceReplay(svg, rc, opts = {}) {
+    const NS = "http://www.w3.org/2000/svg";
+    const perHole = opts.perHole || 600;
+    const hit = svg.querySelector(".rc-hit"), L = +hit.dataset.l, PW = +hit.dataset.w;
+    const yMin = +hit.getAttribute("y") + 2, yMax = yMin + +hit.getAttribute("height") - 4; // pills stay inside the plot
+    const vb = svg.viewBox.baseVal;
+    const xOf = (h) => L + (h / rc.len) * PW;
+    const maxH = Math.max(...rc.series.map((s) => s.end.h));
+    const clipId = `rc-reveal-${++replaySeq}`;
+    const clip = document.createElementNS(NS, "clipPath"); clip.id = clipId;
+    const clipRect = document.createElementNS(NS, "rect");
+    clipRect.setAttribute("x", 0); clipRect.setAttribute("y", 0); clipRect.setAttribute("height", vb.height); clipRect.setAttribute("width", 0);
+    clip.appendChild(clipRect);
+    const SPP = 8; // curve samples per hole
+    const items = rc.series.map((s) => {
+      const g = svg.querySelector(`.rc-series[data-id="${s.u.id}"]`);
+      const line = g.querySelector(".rc-line"), rect = g.querySelector(".rc-badge"), text = g.querySelector(".rc-badge-text");
+      const dot = g.querySelector(".rc-endpoint"), score = text.querySelector(".rc-badge-score");
+      // The curve's y at evenly spaced x positions, found once by walking the path.
+      const total = line.getTotalLength(), ys = [];
+      for (let k = 0; k <= s.end.h * SPP; k++) {
+        const tx = xOf(k / SPP); let a = 0, b = total;
+        for (let i = 0; i < 22; i++) { const mid = (a + b) / 2; if (line.getPointAtLength(mid).x < tx) a = mid; else b = mid; }
+        ys.push(line.getPointAtLength((a + b) / 2).y);
+      }
+      const orig = {
+        rect: ["x", "y", "width"].map((k) => rect.getAttribute(k)), text: ["x", "y"].map((k) => text.getAttribute(k)),
+        dot: ["cx", "cy"].map((k) => dot.getAttribute(k)), score: score.textContent,
+      };
+      const pad = +orig.rect[2] - text.getComputedTextLength();
+      return { s, g, line, wash: g.querySelector(".rc-wash"), conn: g.querySelector(".rc-connector"), rect, text, dot, score, ys, orig, pad,
+        rings: [...g.querySelectorAll(".rc-change")].map((r) => ({ el: r, h: +r.dataset.h })) };
+    });
+    const yAt = (it, h) => { const f = Math.min(h, it.s.end.h) * SPP, i = Math.floor(f), t = f - i; return it.ys[i] + ((it.ys[i + 1] ?? it.ys[i]) - it.ys[i]) * t; };
+    const valAt = (it, h) => ([...it.s.pts].reverse().find((p) => p.h <= h) || it.s.pts[0]).v;
+    let p = maxH, active = false, running = false, raf = 0, last = 0, lastHole = -1, leader = null;
+
+    const enter = () => {
+      if (active) return;
+      active = true;
+      svg.querySelector("defs").appendChild(clip);
+      svg.classList.add("replaying");
+      items.forEach((it) => {
+        it.line.setAttribute("clip-path", `url(#${clipId})`);
+        if (it.wash) it.wash.setAttribute("clip-path", `url(#${clipId})`);
+        it.conn.style.display = "none";
+      });
+    };
+    const frame = () => {
+      clipRect.setAttribute("width", xOf(p) + 3);
+      const h = Math.floor(p + 1e-6);
+      // Pills: beside each line's head, nudged apart when two would touch (as the finished chart does).
+      const placed = [];
+      const fits = (bx, w, by) => placed.every((r) => bx + w + 4 <= r.x || r.x + r.w + 4 <= bx || Math.abs(r.y - by) >= 22);
+      const heads = items.map((it) => {
+        const hp = Math.min(p, it.s.end.h), hx = xOf(hp), hy = yAt(it, hp), v = valAt(it, Math.floor(hp + 1e-6));
+        return { it, hx, hy, v };
+      }).sort((a, b) => a.hy - b.hy);
+      heads.forEach(({ it, hx, hy, v }) => {
+        it.dot.setAttribute("cx", hx); it.dot.setAttribute("cy", hy);
+        const txt = fmtToPar(v);
+        if (it.score.textContent !== txt) it.score.textContent = txt;
+        const w = Math.round(it.text.getComputedTextLength() + it.pad);
+        const bx = Math.min(hx + 12, vb.width - w - 4);
+        const by = [0, 22, -22, 44, -44, 66, -66, 88, -88].map((d) => hy + d).filter((y) => y >= yMin && y <= yMax).find((y) => fits(bx, w, y)) ?? Math.max(yMin, Math.min(yMax, hy));
+        placed.push({ x: bx, y: by, w });
+        it.rect.setAttribute("x", bx); it.rect.setAttribute("y", by - 10); it.rect.setAttribute("width", w);
+        it.text.setAttribute("x", bx + w / 2); it.text.setAttribute("y", by + 4);
+        it.rings.forEach((r) => {
+          const on = h >= r.h;
+          r.el.style.display = on ? "" : "none";
+          if (on && r.h === h && lastHole !== h && running) { r.el.classList.remove("pop"); void r.el.getBBox(); r.el.classList.add("pop"); }
+        });
+      });
+      // The sole leader at this moment wears a gold rim on its pill.
+      const best = Math.min(...heads.map((x) => x.v)), top = heads.filter((x) => x.v === best);
+      const now = top.length === 1 ? top[0].it : null;
+      if (now !== leader) { items.forEach((it) => it.g.classList.toggle("rc-now-lead", it === now)); leader = now; }
+      if (h !== lastHole) { lastHole = h; opts.onTick && opts.onTick(h, p); }
+    };
+    const loop = (t) => {
+      if (!running) return;
+      if (!svg.isConnected) { running = false; return; }
+      p = Math.min(maxH, p + Math.max(0, t - last) / perHole); last = Math.max(last, t);
+      frame();
+      if (p >= maxH) { running = false; setTimeout(() => { if (!running && p >= maxH) finish(); }, 900); return; }
+      raf = requestAnimationFrame(loop);
+    };
+    const restore = () => {
+      if (!active) return;
+      active = false; running = false; cancelAnimationFrame(raf);
+      clip.remove(); svg.classList.remove("replaying");
+      items.forEach((it) => {
+        it.line.removeAttribute("clip-path"); if (it.wash) it.wash.removeAttribute("clip-path");
+        it.conn.style.display = "";
+        ["x", "y", "width"].forEach((k, i) => it.rect.setAttribute(k, it.orig.rect[i]));
+        ["x", "y"].forEach((k, i) => it.text.setAttribute(k, it.orig.text[i]));
+        ["cx", "cy"].forEach((k, i) => it.dot.setAttribute(k, it.orig.dot[i]));
+        it.score.textContent = it.orig.score;
+        it.g.classList.remove("rc-now-lead");
+        it.rings.forEach((r) => { r.el.style.display = ""; r.el.classList.remove("pop"); });
+      });
+      leader = null; lastHole = -1; p = maxH;
+    };
+    const finish = () => { restore(); opts.onDone && opts.onDone(); };
+    const ctl = {
+      maxH,
+      get running() { return running; },
+      get active() { return active; },
+      get pos() { return p; },
+      play() {
+        if (reduceMotion()) return;
+        if (!active || p >= maxH) { p = 0; lastHole = -1; }
+        enter(); frame();
+        running = true; last = performance.now(); raf = requestAnimationFrame(loop);
+        opts.onState && opts.onState();
+      },
+      pause() { running = false; cancelAnimationFrame(raf); opts.onState && opts.onState(); },
+      seek(to) {
+        running = false; cancelAnimationFrame(raf);
+        p = Math.max(0, Math.min(maxH, to));
+        if (p >= maxH) { finish(); return; }
+        enter(); frame(); opts.onState && opts.onState();
+      },
+      stop() { restore(); },
+    };
+    return ctl;
+  }
+
   function renderRecap() {
     const el = $("#view-recap");
+    if (S.rcReplay) { S.rcReplay.stop(); S.rcReplay = null; }
+    S.replayPending = false;
     const avail = recapRounds(S.state);
     if (!avail.length) { location.hash = "#/board"; return; }
     if (S.recapRound == null || !avail.includes(S.recapRound)) S.recapRound = avail[avail.length - 1];
@@ -1238,9 +1379,14 @@
           <div class="rb"><span class="rb-label"><span class="lg-only">Lead changes</span><span class="sm-only">Lead chg</span></span><span class="rb-num">${rc.changes.length}</span><span class="rb-foot">${rc.changes.length ? `last: hole ${rc.changes[rc.changes.length - 1].h}` : "wire to wire"}</span></div>
         </div>
         <div class="board-card recap-chart-card">
-          <div class="board-bar"><div><h2 class="board-title">The race</h2><p class="board-meta">Running score after each hole${multi && rc.rd ? ", carrying earlier rounds" : ""}. Rings mark lead changes. Tap the chart for the standings at any hole.</p></div></div>
+          <div class="board-bar"><div><h2 class="board-title">The race</h2><p class="board-meta">Running score after each hole${multi && rc.rd ? ", carrying earlier rounds" : ""}. Rings mark lead changes. Tap the chart for the standings at any hole, or replay it from the first tee.</p></div></div>
           <div class="rc-legend" role="group" aria-label="Spotlight a ${unit}">${[...rc.series].sort((a, b) => a.end.v - b.end.v || a.slot - b.slot).map((s) => `<button type="button" class="rc-pill${S.recapFocus === s.u.id ? " on" : ""}" data-focus="${s.u.id}" aria-pressed="${S.recapFocus === s.u.id}"><i style="background:${s.color}"></i><span>${esc(s.u.name)}</span><b>${fmtToPar(s.end.v)}</b></button>`).join("")}</div>
           <div class="rc-wrap" id="rc-wrap"><div class="rc-tip" id="rc-tip" hidden></div></div>
+          <div class="rc-replay">
+            <button type="button" class="rc-play" id="rc-play"${reduceMotion() ? " hidden" : ""}><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-play" d="M4.5 2.8v10.4a.6.6 0 0 0 .9.5l8.2-5.2a.6.6 0 0 0 0-1L5.4 2.3a.6.6 0 0 0-.9.5z"/><path class="i-pause" d="M4 2.5h2.8v11H4zM9.2 2.5H12v11H9.2z"/></svg><span>Replay</span></button>
+            <input type="range" class="rc-scrub" id="rc-scrub" min="0" step="0.01" aria-label="Scrub through the round, hole by hole">
+            <span class="rc-hole" id="rc-hole" aria-live="off"></span>
+          </div>
           <table class="lb sk-table rc-table">
             <thead><tr><th class="c-pos" scope="col">Pos</th><th class="c-player" scope="col">${unit === "team" ? "Team" : "Player"}</th><th scope="col">Round</th><th scope="col">Birdies+</th><th scope="col">Pars</th><th scope="col">Bogeys+</th><th class="c-tot" scope="col">${multi ? "Overall" : "To Par"}</th></tr></thead>
             <tbody>${rc.standings.map((c, i) => `<tr>
@@ -1305,6 +1451,31 @@
     hit.addEventListener("pointermove", show);
     hit.addEventListener("pointerdown", show);
     hit.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hide(); });
+    // Replay: the button plays, pauses and resumes; the slider scrubs to any point in the round.
+    const btn = $("#rc-play", el), scrub = $("#rc-scrub", el), holeLbl = $("#rc-hole", el);
+    const idleLabel = (n) => (n >= rc.len ? "Final" : `Thru ${n}`);
+    const rp = raceReplay(svg, rc, {
+      perHole: Math.max(380, Math.min(650, 11000 / rc.len)),
+      onTick: (h) => { holeLbl.textContent = h ? `Hole ${h}` : "First tee"; },
+      onState: () => sync(),
+      onDone: () => { sync(); if (S.replayPending && S.view === "recap") renderRecap(); },
+    });
+    S.rcReplay = rp;
+    scrub.max = rp.maxH;
+    const sync = () => {
+      btn.classList.toggle("is-playing", rp.running);
+      btn.querySelector("span").textContent = rp.running ? "Pause" : rp.active ? "Play" : "Replay";
+      btn.setAttribute("aria-label", rp.running ? "Pause the replay" : rp.active ? "Resume the replay" : "Replay the race from the first tee");
+      if (!rp.active) { scrub.value = rp.maxH; holeLbl.textContent = idleLabel(rp.maxH); }
+    };
+    let rafScrub = 0;
+    const follow = () => { if (rp.running) { scrub.value = rp.pos; rafScrub = requestAnimationFrame(follow); } };
+    btn.addEventListener("click", () => {
+      if (rp.running) rp.pause();
+      else { rp.play(); cancelAnimationFrame(rafScrub); rafScrub = requestAnimationFrame(follow); }
+    });
+    scrub.addEventListener("input", () => { rp.seek(+scrub.value); const h = Math.floor(+scrub.value + 1e-6); if (rp.active) holeLbl.textContent = h ? `Hole ${h}` : "First tee"; });
+    sync();
   }
 
   // ----- My Round -----
@@ -2146,8 +2317,10 @@
   // A 16:9 broadcast screen with no scrolling: a masthead with live counters and the join QR, the
   // leaderboard sized to its rows, and below it the race chart (alternating with the skins matrix)
   // beside the course ticker. Every 12 seconds the lower-left panel (and long boards) rotate.
-  function renderTv() {
+  function renderTv(entering) {
     const el = $("#view-tv");
+    if (S.tvReplay) { S.tvReplay.stop(); S.tvReplay = null; }
+    S.replayPending = false;
     const state = S.state;
     const t = state.tournament;
     const mode = effectiveMode();
@@ -2161,6 +2334,10 @@
     const rc = rows.some((r) => r.thru) ? computeRecap(state, view.round) : null;
     const panels = [rc && rc.series.length ? "race" : null, sk && sk.field.length >= 2 ? "skins" : null].filter(Boolean);
     const panel = panels.length ? panels[S.tvPage % panels.length] : null;
+    // The race replays from the first tee when TV mode opens, each time it rotates back in, and every
+    // fourth turn when it's the only panel. Live score updates just redraw it finished.
+    const replay = panel === "race" && (S.tvLastPanel == null || (entering === "tick" && (S.tvLastPanel !== "race" || S.tvPage % 4 === 0)));
+    S.tvLastPanel = panel;
 
     // Field counters for the masthead.
     let birdies = 0, eagles = 0;
@@ -2222,7 +2399,7 @@
         <section class="tv-lower">
           <div class="tv-panel tv-paper">
             ${panel === "race" ? `
-              <header class="tv-panel-head"><h2>The race</h2><span>${multi ? `Round ${view.round + 1} · ` : ""}running score by hole${rc.changes.length ? ` · ${rc.changes.length} lead change${rc.changes.length > 1 ? "s" : ""}` : ""}</span></header>
+              <header class="tv-panel-head"><h2>The race</h2><span>${multi ? `Round ${view.round + 1} · ` : ""}running score by hole${rc.changes.length ? ` · ${rc.changes.length} lead change${rc.changes.length > 1 ? "s" : ""}` : ""}</span><b class="tv-race-hole" id="tv-race-hole"></b></header>
               <div class="tv-chart" id="tv-chart"></div>`
             : panel === "skins" ? `
               <header class="tv-panel-head"><h2>Skins</h2><span>${multi ? `Round ${view.round + 1} · ` : ""}${TIE_LABELS[sk.ties].toLowerCase()}${sk.carry ? ` · ${sk.carry} carrying` : ""}</span></header>
@@ -2248,12 +2425,21 @@
       box.innerHTML = raceChart(rc, box.clientWidth / k, box.clientHeight / k);
       const svg = box.querySelector("svg");
       svg.removeAttribute("width"); svg.removeAttribute("height");
+      if (replay && !reduceMotion()) {
+        const lbl = $("#tv-race-hole", el);
+        S.tvReplay = raceReplay(svg, rc, {
+          perHole: Math.max(300, Math.min(520, 8000 / rc.len)),
+          onTick: (h) => { lbl.textContent = h ? `Hole ${h}` : "First tee"; lbl.classList.add("on"); },
+          onDone: () => { lbl.classList.remove("on"); if (S.replayPending && S.view === "tv") renderTv(); },
+        });
+        S.tvReplay.play();
+      }
     }
     S.flash.clear();
   }
 
   setInterval(() => {
-    if (S.view === "tv" && S.state) { S.tvPage++; renderTv(); }
+    if (S.view === "tv" && S.state) { S.tvPage++; renderTv("tick"); }
   }, 12000);
 
   // Keep relative times fresh.

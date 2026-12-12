@@ -1588,3 +1588,41 @@ body.is-tv .main { max-width: none; padding: 1.6vh 1.8vw; height: 100vh; }
   .lb thead tr:first-child th, .lb thead tr:first-child th.c-pos, .lb thead tr:first-child th.c-thru, .lb thead tr:first-child th.c-tot, .lb thead tr:first-child th.c-topar, .lb thead tr:first-child th.c-today, .lb thead tr:first-child th.c-sub, .lb thead tr:first-child th.c-rd, .lb thead tr:first-child th.c-skins { font-size: 0.62rem; }
   .lb.lb th.c-pos, .lb.lb td.c-pos, .lb.multi th.c-pos, .lb.multi td.c-pos { padding-left: max(12px, env(safe-area-inset-left)); }
 }
+
+/* ---------- recap: skins ---------- */
+.rs-tally { list-style: none; margin: 0; padding: 0; }
+.rs-tally li {
+  display: grid; grid-template-columns: 34px minmax(120px, 190px) 1fr auto; align-items: center; gap: 10px;
+  padding: 10px 16px; border-bottom: 1px solid var(--line);
+}
+.rs-tally li.rs-top { background: linear-gradient(90deg, rgba(244, 196, 48, 0.16), rgba(244, 196, 48, 0) 70%); }
+.rs-tally li.rs-none .rs-who, .rs-tally li.rs-none .rs-total { opacity: 0.55; }
+.rs-pos { font-size: 0.95rem; color: var(--ink); }
+.rs-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.rs-who .pname { font-weight: 500; text-transform: uppercase; letter-spacing: 0.03em; color: #1C2B22; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rs-coins { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.rs-empty { font-size: 0.78rem; color: var(--ink-soft); }
+/* A skin: a gold coin stamped with the hole it was won on */
+.rs-coin {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  min-width: 28px; height: 28px; padding: 0 6px; border-radius: 999px;
+  background: radial-gradient(circle at 35% 30%, #ffeaa0 0%, #f4c430 45%, #c99a12 100%);
+  box-shadow: inset 0 0 0 1.5px rgba(120, 86, 10, 0.55), inset 0 -2px 0 rgba(120, 86, 10, 0.25), 0 2px 4px -2px rgba(60, 40, 0, 0.6);
+  color: #3a2a04; font-size: 0.8rem; line-height: 1;
+}
+.rs-coin b { font-weight: 600; }
+.rs-coin i { font-style: normal; font-size: 0.66rem; font-weight: 600; color: #6b4d06; }
+.rs-coin.big { padding: 0 9px; box-shadow: inset 0 0 0 1.5px rgba(120, 86, 10, 0.55), inset 0 -2px 0 rgba(120, 86, 10, 0.25), 0 0 0 2px var(--paper), 0 0 0 3.5px var(--gold-deep), 0 3px 6px -2px rgba(60, 40, 0, 0.6); }
+.rs-coin.split { background: radial-gradient(circle at 35% 30%, #f3ecd6 0%, #dccfa6 55%, #b9a874 100%); }
+.rs-total { display: grid; justify-items: end; line-height: 1.05; }
+.rs-total b { font-size: 1.5rem; font-weight: 500; color: var(--augusta); }
+.rs-total small { font-size: 0.68rem; color: var(--ink-soft); white-space: nowrap; }
+.rs-facts b .crest { vertical-align: -3px; margin-right: 2px; }
+.rs-matrix { margin: 0; border-radius: 0; box-shadow: none; border-top: 1px solid var(--line-strong); }
+@media (max-width: 560px) {
+  .rs-tally li { grid-template-columns: 22px 1fr auto; grid-template-areas: "pos who total" ". coins coins"; row-gap: 8px; padding: 10px 12px; }
+  .rs-pos { grid-area: pos; } .rs-who { grid-area: who; } .rs-total { grid-area: total; } .rs-coins { grid-area: coins; }
+  .rs-facts > div { padding: 9px 10px; }
+  .rs-facts .sk-pot-label { white-space: normal; }
+  .rs-matrix { padding: 10px 8px 12px; }
+}

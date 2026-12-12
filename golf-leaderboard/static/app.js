@@ -1363,6 +1363,55 @@
     return ctl;
   }
 
+  // Recap skins: who won what in this round, as a rack of coins (one per hole won, stamped with the
+  // hole; a carryover win is a wider coin marked with its value), plus the round's key skins facts.
+  function recapSkins(rd) {
+    const t = S.state.tournament;
+    if (!t.skins) return "";
+    const sk = computeSkins(S.state);
+    if (sk.field.length < 2) return "";
+    const len = roundLen(), multi = roundCount() > 1;
+    const holes = sk.holes.slice(rd * len, (rd + 1) * len);
+    const settled = holes.filter((h) => ["won", "carry", "split"].includes(h.status));
+    if (!settled.length) return "";
+    const rows = new Map(sk.field.map((p) => [p.id, { p, total: 0, coins: [] }]));
+    holes.forEach((h) => {
+      if (h.status === "won") { const r = rows.get(h.leaders[0].id); r.total += h.value; r.coins.push({ h, v: h.value }); }
+      if (h.status === "split") h.leaders.forEach((p) => { const r = rows.get(p.id); r.total = Math.round((r.total + h.each) * 1e9) / 1e9; r.coins.push({ h, v: h.each, split: true }); });
+    });
+    const weekend = new Map(sk.standings.map((r) => [r.p.id, r.skins]));
+    const list = [...rows.values()].sort((a, b) => b.total - a.total || (weekend.get(b.p.id) - weekend.get(a.p.id)) || a.p.name.localeCompare(b.p.name));
+    const top = list[0].total;
+    const coin = (c) => `<span class="rs-coin${c.v > 1 ? " big" : ""}${c.split ? " split" : ""}" title="Hole ${holeLabel(c.h.i)}${c.v !== 1 ? `, ${fmtSkins(c.v)} skins` : ""}"><b>${holeNo(c.h.i)}</b>${c.v > 1 ? `<i>×${c.v}</i>` : c.split && c.v < 1 ? `<i>${fmtSkins(c.v)}</i>` : ""}</span>`;
+    const won = holes.filter((h) => h.status === "won");
+    const biggest = won.length ? won.reduce((m, h) => (h.value > m.value ? h : m)) : null;
+    const carried = holes.filter((h) => h.status === "carry").length;
+    const last = holes[holes.length - 1];
+    const potOut = sk.carryMode && last.status === "carry" ? last.value : 0;
+    const unit = teamFormat() ? "team" : "player";
+    return `
+        <div class="board-card recap-skins">
+          <div class="board-bar"><div><h2 class="board-title">Skins</h2><p class="board-meta">${multi ? `Round ${rd + 1} · ` : ""}${TIE_LABELS[sk.ties]}${sk.net ? " · Net scores" : ""} · ${settled.length} of ${len} holes settled</p></div></div>
+          <ol class="rs-tally">${list.map((r, i) => `
+            <li class="${r.total ? "" : "rs-none"}${r.total && r.total === top ? " rs-top" : ""}">
+              <span class="rs-pos">${r.total ? `${list.filter((o) => o.total === r.total).length > 1 ? "T" : ""}${list.findIndex((o) => o.total === r.total) + 1}` : "–"}</span>
+              <span class="rs-who">${crest(r.p.id)}<span class="pname">${esc(r.p.name)}</span></span>
+              <span class="rs-coins">${r.coins.length ? r.coins.map(coin).join("") : `<span class="rs-empty">No skins${multi ? " this round" : ""}</span>`}</span>
+              <span class="rs-total"><b>${fmtSkins(r.total)}</b>${multi ? `<small>${fmtSkins(weekend.get(r.p.id) || 0)} total</small>` : ""}</span>
+            </li>`).join("")}
+          </ol>
+          <div class="sk-pot rs-facts">
+            <div><span class="sk-pot-label">Biggest skin</span><b>${biggest ? `${crest(biggest.leaders[0].id, "xs")} No. ${holeNo(biggest.i)}${biggest.value > 1 ? ` <small>×${biggest.value}</small>` : ""}` : "–"}</b></div>
+            <div><span class="sk-pot-label">${sk.carryMode ? "Ties carried" : "Tied holes"}</span><b>${sk.carryMode ? carried : holes.filter((h) => h.status === "split").length} <small>hole${(sk.carryMode ? carried : holes.filter((h) => h.status === "split").length) === 1 ? "" : "s"}</small></b></div>
+            <div><span class="sk-pot-label">${multi && rd < roundCount() - 1 ? `Into Round ${rd + 2}` : sk.carryMode ? "Left in the pot" : "Skins won"}</span><b class="${potOut ? "hot" : ""}">${sk.carryMode ? (potOut ? `${potOut} skin${potOut > 1 ? "s" : ""}` : "Nothing") : fmtSkins(list.reduce((a, r) => a + r.total, 0))}</b></div>
+          </div>
+          <section class="sk-matrix rs-matrix" aria-label="Skins by hole, round ${rd + 1}">
+            <header class="sk-matrix-head"><h3>Hole by hole</h3><span class="sk-key"><i class="k-won"></i>Won <i class="k-carry"></i>Carry <i class="k-live"></i>Live</span></header>
+            ${skinsMatrix(sk, rd)}
+          </section>
+        </div>`;
+  }
+
   function renderRecap() {
     const el = $("#view-recap");
     if (S.rcReplay) { S.rcReplay.stop(); S.rcReplay = null; }
@@ -1400,6 +1449,7 @@
           <div class="rb"><span class="rb-label"><span class="lg-only">Bogeys or worse</span><span class="sm-only">Bogeys+</span></span><span class="rb-num">${rc.field.bogeys}</span><span class="rb-foot">field total</span></div>
           <div class="rb"><span class="rb-label"><span class="lg-only">Lead changes</span><span class="sm-only">Lead chg</span></span><span class="rb-num">${rc.changes.length}</span><span class="rb-foot">${rc.changes.length ? `last: hole ${rc.changes[rc.changes.length - 1].h}` : "wire to wire"}</span></div>
         </div>
+        ${recapSkins(rc.rd)}
         <div class="board-card recap-chart-card">
           <div class="board-bar"><div><h2 class="board-title">The Race</h2><p class="board-meta">Running score after each hole${multi && rc.rd ? ", carrying earlier rounds" : ""}. Rings mark lead changes. Tap the chart for the standings at any hole, or replay it from the first tee.</p></div></div>
           <div class="rc-legend" role="group" aria-label="Spotlight a ${unit}">${[...rc.series].sort((a, b) => a.end.v - b.end.v || a.slot - b.slot).map((s) => `<button type="button" class="rc-pill${S.recapFocus === s.u.id ? " on" : ""}" data-focus="${s.u.id}" aria-pressed="${S.recapFocus === s.u.id}"><i style="background:${s.color}"></i><span>${esc(s.u.name)}</span><b>${fmtToPar(s.end.v)}</b></button>`).join("")}</div>

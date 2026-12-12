@@ -1356,8 +1356,8 @@
     const [first, second] = rc.standings;
     const tiedTop = rc.standings.filter((c) => c.after === first.after);
     const headline = tiedTop.length > 1
-      ? `${tiedTop.map((c) => esc(c.u.name)).join(" and ")} share the lead at ${fmtToPar(first.after)}`
-      : `${esc(first.u.name)} ${multi && rc.rd < roundCount() - 1 ? "leads" : "is on top"} at ${fmtToPar(first.after)}${second ? `, ${second.after - first.after} ahead of ${esc(second.u.name)}` : ""}`;
+      ? `${tiedTop.map((c) => esc(c.u.name)).join(" and ")} share the lead at <span class="num">${fmtToPar(first.after)}</span>`
+      : `${esc(first.u.name)} ${multi && rc.rd < roundCount() - 1 ? "leads" : "is on top"} at <span class="num">${fmtToPar(first.after)}</span>${second ? `, <span class="num">${second.after - first.after}</span> ahead of ${esc(second.u.name)}` : ""}`;
     // Holes by how they played: medallion, a bar scaled to the widest swing either way, the average.
     const maxAvg = Math.max(0.01, ...[...rc.toughest, ...rc.easiest].map((hh) => Math.abs(hh.avg)));
     const holeRow = (hh) => `<li>

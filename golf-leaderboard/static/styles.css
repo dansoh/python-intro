@@ -725,6 +725,7 @@ a { color: var(--gold); }
 .grid thead .g-name { background: var(--augusta); }
 .grid .par-row .g-name { background: var(--paper-2); font-style: italic; font-weight: 400; }
 .gcell {
+  padding: 0;
   width: 38px;
   height: 32px;
   text-align: center;
@@ -756,7 +757,9 @@ a { color: var(--gold); }
   .admin .panel { padding: 14px 12px; }
   .grid th, .grid td { padding: 3px 1px; }
   .grid .g-name { min-width: 0; max-width: 60px; padding-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8rem; }
-  .gcell { width: 28px; height: 40px; font-size: 0.9rem; }
+  .gcell { width: 28px; height: 40px; font-size: 0.9rem; padding: 0; }
+  /* Course setup: stroke index runs to 27 or 36, so these boxes need room for two digits. */
+  .grid.course .gcell { width: 38px; font-size: 1rem; }
   .admin .btn-sm { min-height: 42px; padding: 0 14px; }
   .plist .pl-actions { width: 100%; }
   .plist .pl-actions .btn { flex: 1; }

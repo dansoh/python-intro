@@ -1581,7 +1581,7 @@
             </tbody>
           </table>
         </div>
-        ${n > 9 ? `<button type="button" class="btn btn-ghost btn-sm copy-nine" id="copy-nine">Same 9 holes each loop: copy holes 1–9 to every nine</button>` : ""}
+        ${n > 9 ? `<button type="button" class="btn btn-ghost btn-sm copy-nine" id="copy-nine">Same 9 each loop: copy <span class="nowrap">holes 1–9</span></button>` : ""}
         <div class="grid-foot">
           <span class="muted" id="nine-totals"></span>
           <button class="btn btn-gold" type="submit">Save course</button>

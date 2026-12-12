@@ -1578,3 +1578,13 @@ body.is-tv .main { max-width: none; padding: 1.6vh 1.8vw; height: 100vh; }
 .rc-table td:not(.c-player):not(.c-pos), .sk-table td:not(.c-player):not(.c-pos) { border-left: 1px solid rgba(11, 59, 36, 0.08); }
 .lb thead th.c-topar, .lb thead th.c-today, .lb thead th.c-thru, .lb thead th.c-skins, .lb thead th.c-tot, .lb thead th.c-rd, .lb thead th.c-sub,
 .rc-table thead th:not(.c-player):not(.c-pos), .sk-table thead th:not(.c-player):not(.c-pos) { border-left: 1px solid rgba(255, 255, 255, 0.1); }
+
+/* Column labels: every header in the green bar shares one size, whatever its column's body size. */
+.lb thead tr:first-child th.c-pos, .lb thead tr:first-child th.c-thru, .lb thead tr:first-child th.c-tot, .lb thead tr:first-child th.c-topar, .lb thead tr:first-child th.c-today, .lb thead tr:first-child th.c-sub, .lb thead tr:first-child th.c-rd, .lb thead tr:first-child th.c-skins { font-size: 0.68rem; }
+.tv-lb thead tr:first-child th.c-pos, .tv-lb thead tr:first-child th.c-thru, .tv-lb thead tr:first-child th.c-tot, .tv-lb thead tr:first-child th.c-topar, .tv-lb thead tr:first-child th.c-today, .tv-lb thead tr:first-child th.c-sub, .tv-lb thead tr:first-child th.c-rd, .tv-lb thead tr:first-child th.c-skins { font-size: clamp(0.72rem, 0.85vw, 0.95rem); }
+/* Narrow phones: slimmer cells, smaller labels, and a firm inset so POS never meets the screen edge. */
+@media (max-width: 420px) {
+  .lb th, .lb td { padding-left: 4px; padding-right: 4px; }
+  .lb thead tr:first-child th, .lb thead tr:first-child th.c-pos, .lb thead tr:first-child th.c-thru, .lb thead tr:first-child th.c-tot, .lb thead tr:first-child th.c-topar, .lb thead tr:first-child th.c-today, .lb thead tr:first-child th.c-sub, .lb thead tr:first-child th.c-rd, .lb thead tr:first-child th.c-skins { font-size: 0.62rem; }
+  .lb.lb th.c-pos, .lb.lb td.c-pos, .lb.multi th.c-pos, .lb.multi td.c-pos { padding-left: max(12px, env(safe-area-inset-left)); }
+}

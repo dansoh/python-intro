@@ -49,6 +49,23 @@ def now_ms():
     return int(time.time() * 1000)
 
 
+def per_round_index(stroke_index, rounds):
+    """Each round is its own course with its own stroke index 1..holes-per-round. Older saves held one
+    index across every round (1-36 for 2x18); this keeps each round's order of difficulty and renumbers
+    it 1-18 within the round. A valid per-round index comes back unchanged."""
+    rounds = max(1, int(rounds or 1))
+    per = len(stroke_index) // rounds
+    out = []
+    for r in range(rounds):
+        chunk = stroke_index[r * per:(r + 1) * per]
+        order = sorted(range(per), key=lambda j: (chunk[j], j))
+        rank = [0] * per
+        for k, j in enumerate(order):
+            rank[j] = k + 1
+        out += rank
+    return out
+
+
 def new_state():
     return {
         "version": 1,
@@ -95,6 +112,8 @@ class Store:
             state.setdefault("teams", [])  # data saved before teams existed
             for p in state["players"]:
                 p.setdefault("teamId", None)
+            t = state["tournament"]
+            t["strokeIndex"] = per_round_index(t["strokeIndex"], t.get("rounds", 1))
             return state, raw["secrets"]
         return new_state(), {"adminPin": None, "playerTokens": {}}
 
@@ -472,8 +491,14 @@ def api_admin(body):
             stroke_index = [int(x) for x in stroke_index]
         except (TypeError, ValueError):
             stroke_index = None
-        if not stroke_index or sorted(stroke_index) != list(range(1, holes + 1)):
-            raise ApiError(HTTPStatus.BAD_REQUEST, f"Stroke index must use each number 1-{holes} exactly once.")
+        per = holes // rounds
+        if not stroke_index or len(stroke_index) != holes:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Every hole needs a stroke index.")
+        # Each round is its own course: its stroke index uses 1..holes-per-round once each.
+        for r in range(rounds):
+            if sorted(stroke_index[r * per:(r + 1) * per]) != list(range(1, per + 1)):
+                where = f"Round {r + 1} stroke index" if rounds > 1 else "Stroke index"
+                raise ApiError(HTTPStatus.BAD_REQUEST, f"{where} must use each number 1-{per} exactly once.")
 
         def fn(state, sec):
             state["tournament"]["pars"] = pars

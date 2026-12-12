@@ -109,6 +109,27 @@
     return si > holes + h ? -1 : 0; // plus handicaps give strokes back on the easiest holes
   }
 
+  // Stroke index per hole, numbered within its round (each round is its own course: 1-18, 1-18).
+  // Older saves numbered every round together (1-36); ranking within each round reads those too.
+  const siCache = new WeakMap();
+  const perRound = (t) => t.pars.length / (t.rounds || 1);
+  function holeIndex(t) {
+    let out = siCache.get(t.strokeIndex);
+    if (out) return out;
+    const per = perRound(t);
+    out = [];
+    for (let r = 0; r * per < t.strokeIndex.length; r++) {
+      const chunk = t.strokeIndex.slice(r * per, (r + 1) * per);
+      const rank = [];
+      chunk.map((v, j) => [v, j]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).forEach(([, j], k) => { rank[j] = k + 1; });
+      out.push(...rank);
+    }
+    siCache.set(t.strokeIndex, out);
+    return out;
+  }
+  // Handicap strokes on hole i: an 18-hole handicap is spread over each round on that round's index.
+  const strokesAt = (handicap, t, i) => strokesOn(handicap, holeIndex(t)[i], perRound(t));
+
   // Handicaps only count when the host turns on handicap scoring; otherwise they're ignored everywhere.
   const handicapsOn = () => !!S.state?.tournament.handicaps;
   const puttsOn = () => !!S.state?.tournament.putts; // host switch; off keeps score entry to one tap
@@ -161,7 +182,7 @@
 
   // ---------- scoring ----------
   function playerStats(p, t) {
-    const { pars, strokeIndex } = t;
+    const { pars } = t;
     let thru = 0, gross = 0, net = 0, toParG = 0, toParN = 0, putts = 0, puttHoles = 0;
     let birdies = 0, last = -1;
     const nines = Array.from({ length: pars.length / 9 }, () => null); // strokes per nine, null until one is played
@@ -171,7 +192,7 @@
       if (s == null) return;
       thru++;
       gross += s;
-      const strokes = strokesOn(hcp(p), strokeIndex[i], pars.length);
+      const strokes = strokesAt(hcp(p), t, i);
       net += s - strokes;
       toParG += s - pars[i];
       toParN += s - strokes - pars[i];
@@ -657,7 +678,7 @@
         holes.push(`<th>${holeNo(i)}</th>`);
         pars.push(`<td>${t.pars[i]}</td>`);
         const s = p.scores[i];
-        const dots = strokesOn(hcp(p), t.strokeIndex[i], t.pars.length);
+        const dots = strokesAt(hcp(p), t, i);
         scores.push(`<td>${s == null ? '<span class="dash"></span>' : `<span class="sc ${scoreClass(s, t.pars[i])}">${s}</span>`}${dots > 0 ? `<i class="dots" title="${dots} handicap stroke${dots > 1 ? "s" : ""}">${"•".repeat(dots)}</i>` : ""}</td>`);
         putts.push(`<td>${p.putts[i] ?? ""}</td>`);
       }
@@ -793,7 +814,7 @@
     const carryMode = ties === "carry";
     const add = (id, x) => totals.set(id, Math.round((totals.get(id) + x) * 1e9) / 1e9); // keeps ⅓ + ⅓ + ⅓ exactly 1
     const field = boardUnits(state).filter((p) => p.scores.some((x) => x != null));
-    const scoreOf = (p, i) => p.scores[i] - (net ? strokesOn(hcp(p), t.strokeIndex[i], n) : 0);
+    const scoreOf = (p, i) => p.scores[i] - (net ? strokesAt(hcp(p), t, i) : 0);
     const totals = new Map(field.map((p) => [p.id, 0]));
 
     const holes = [];
@@ -1520,7 +1541,7 @@
     const board = computeBoard(S.state, effectiveMode(), scramble ? teamUnits(S.state) : S.state.players);
     const me = board.find((r) => r.p.id === card.id);
     const teamRow = fmt() === "bestball" && team ? computeBoard(S.state, effectiveMode()).find((r) => r.p.id === team.id) : null;
-    const strokes = strokesOn(hcp(card), t.strokeIndex[h], t.pars.length);
+    const strokes = strokesAt(hcp(card), t, h);
     const locked = t.locked;
 
     // In a scramble, players on the same team share one card, so they share one chip.
@@ -1586,7 +1607,7 @@
             <div class="hole-no"><span>${roundCount() > 1 ? `R${roundOf(h) + 1} · Hole` : "Hole"}</span><b>${holeNo(h)}</b></div>
             <div class="hole-info">
               <span class="hole-par">Par ${par}</span>
-              <span class="hole-si">Stroke index ${t.strokeIndex[h]}${strokes > 0 ? ` · <b class="gets">you get ${strokes} stroke${strokes > 1 ? "s" : ""}</b>` : ""}</span>
+              <span class="hole-si">Stroke index ${holeIndex(t)[h]}${strokes > 0 ? ` · <b class="gets">you get ${strokes} stroke${strokes > 1 ? "s" : ""}</b>` : ""}</span>
             </div>
           </div>
 
@@ -2190,11 +2211,13 @@
     const nines = n / 9;
     return Array.from({ length: n }, (_, i) => rank[i % 9] * nines + Math.floor(i / 9) + 1);
   }
+  // Every round gets its own index 1..per, built from the first nine's order.
+  const roundsIndex = (per, rounds, si) => Array.from({ length: rounds }, () => spreadIndex(per, si)).flat();
 
   function renderCourse(draft) {
     const t = S.state.tournament;
     const pars = draft?.pars ?? t.pars;
-    const si = draft?.strokeIndex ?? t.strokeIndex;
+    const si = draft?.strokeIndex ?? holeIndex(t);
     const rounds = draft?.rounds ?? (t.rounds || 1);
     const n = pars.length;
     const per = n / rounds; // holes per round
@@ -2216,7 +2239,7 @@
           </div>
         </div>
       </div>
-      <p class="muted">${label}. Pars set the scoring. ${per > 18 ? "Holes past 18 start with the same pars as the first nine; change any that differ. " : ""}${rounds > 1 ? "Later rounds start as copies of Round 1. " : ""}Stroke index (1 = hardest hole) is only used for handicap scoring.</p>
+      <p class="muted">${label}. Pars set the scoring. ${per > 18 ? "Holes past 18 start with the same pars as the first nine; change any that differ. " : ""}${rounds > 1 ? "Later rounds start as copies of Round 1. " : ""}Stroke index (1 = hardest hole) is only used for handicap scoring${rounds > 1 ? `; each round has its own, 1–${per}, straight off that course's scorecard` : ""}.</p>
       ${draft ? `<p class="locked-note">Not saved yet. Check the pars below, then tap Save course.</p>` : ""}
       <form id="course-form">
         <div class="grid-scroll">
@@ -2258,7 +2281,9 @@
       const total = newPer * newRounds;
       renderCourse({
         pars: Array.from({ length: total }, (_, i) => parAt(Math.floor(i / newPer), i % newPer)),
-        strokeIndex: total === t.pars.length && newRounds === (t.rounds || 1) ? t.strokeIndex : spreadIndex(total, read("si").map(Number)),
+        strokeIndex: total === t.pars.length && newRounds === (t.rounds || 1) ? holeIndex(t)
+          : newPer === per ? Array.from({ length: newRounds }, (_, r) => read("si").map(Number).slice((r < rounds ? r : 0) * per, ((r < rounds ? r : 0) + 1) * per)).flat()
+          : roundsIndex(newPer, newRounds, read("si").map(Number)),
         rounds: newRounds,
       });
     };
@@ -2267,11 +2292,11 @@
     // For a 9-hole course played several times: every nine gets the same pars and difficulty order.
     $("#copy-nine", el)?.addEventListener("click", () => {
       const first = read("par").slice(0, 9);
-      renderCourse({ pars: Array.from({ length: n }, (_, i) => first[i % 9]), strokeIndex: spreadIndex(n, read("si").map(Number)), rounds });
+      renderCourse({ pars: Array.from({ length: n }, (_, i) => first[i % 9]), strokeIndex: roundsIndex(per, rounds, read("si").map(Number)), rounds });
     });
     $("#copy-round", el)?.addEventListener("click", () => {
-      const first = read("par").slice(0, per);
-      renderCourse({ pars: Array.from({ length: n }, (_, i) => first[i % per]), strokeIndex: spreadIndex(n, read("si").map(Number)), rounds });
+      const first = read("par").slice(0, per), firstSi = read("si").map(Number).slice(0, per);
+      renderCourse({ pars: Array.from({ length: n }, (_, i) => first[i % per]), strokeIndex: Array.from({ length: n }, (_, i) => firstSi[i % per]), rounds });
     });
     form.addEventListener("submit", async (e) => {
       e.preventDefault();

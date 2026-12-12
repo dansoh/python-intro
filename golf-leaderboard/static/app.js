@@ -485,7 +485,7 @@
         </div>
         ${rows.length ? `
         <div class="board-scroll">
-          <table class="lb${holeCount() > 18 ? " many" : ""}">
+          <table class="lb${holeCount() > 18 ? " many" : ""}${holeCount() > 27 ? " xmany" : ""}">
             <thead>
               <tr>
                 <th class="c-pos" scope="col">${bySkins ? '<span class="pos-skins">Skins<br>Pos</span>' : "Pos"}</th>

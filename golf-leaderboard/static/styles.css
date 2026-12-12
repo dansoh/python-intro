@@ -931,3 +931,18 @@ body.is-tv .main { max-width: none; padding: 24px 32px; }
   .lb .c-chev { display: none; }
   .lb .c-thru { width: 40px; }
 }
+
+/* 36 holes don't fit across a laptop: show the compact board there (tap a row for the full card). */
+.lb.xmany .hc { display: none; }
+.lb.xmany .c-player { min-width: 0; width: 100%; }
+@media (max-width: 480px) {
+  .lb td.c-player { white-space: normal; overflow-wrap: anywhere; }
+  .lb .c-pos { width: 40px; padding-left: 10px; }
+}
+@media (max-width: 370px) {
+  .lb .c-topar { width: 52px; }
+  .lb .c-thru { width: 34px; }
+  .lb .c-skins { width: 40px; }
+  .lb .c-tot { width: 40px; }
+  .lb thead th { letter-spacing: 0.06em; }
+}

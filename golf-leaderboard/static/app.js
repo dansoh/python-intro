@@ -1119,22 +1119,14 @@
     lo -= 0.35; hi += 0.35; // breathing room so lanes and rings don't touch the edges
     const x = (h) => m.l + (h / rc.len) * pw;
     const y = (v) => m.t + ((v - lo) / (hi - lo)) * ph;
-    // Tie lanes: teams level over 2+ consecutive holes run side by side (about 2px apart) instead of
-    // covering each other. A team merely passing through another's score for one hole doesn't split
-    // them, so a steady par streak stays dead straight.
-    const lane = new Map();
-    const vAt = (s, h) => s.pts.find((q) => q.h === h)?.v;
-    const level = (a, b, h) => { const va = vAt(a, h); return va != null && va === vAt(b, h); };
-    for (let h = 0; h <= rc.len; h++) {
-      const groups = new Map();
-      rc.series.forEach((s) => { const v = vAt(s, h); if (v != null) groups.set(v, [...(groups.get(v) || []), s]); });
-      groups.forEach((g) => {
-        const held = g.filter((s) => g.some((o) => o !== s && (level(s, o, h - 1) || level(s, o, h + 1))));
-        if (held.length < 2) return;
-        held.sort((a, b) => a.slot - b.slot).forEach((s, k) => lane.set(`${s.u.id}:${h}`, (k - (held.length - 1) / 2) * 2.25));
-      });
-    }
-    const py = (s, p) => y(p.v) + (lane.get(`${s.u.id}:${p.h}`) || 0);
+    // Tie lanes: each team runs on its own fixed lane, a couple of pixels off the true score (by team
+    // order), for the whole chart. Teams level with each other run side by side instead of covering
+    // each other, and because a team's offset never changes, a steady streak stays dead flat however
+    // many teams cross or join its score along the way.
+    const laneGap = rc.series.length > 4 ? 1.6 : 2.25;
+    const order = [...rc.series].sort((a, b) => a.slot - b.slot).map((s) => s.u.id);
+    const laneOf = new Map(order.map((id, k) => [id, (k - (order.length - 1) / 2) * laneGap]));
+    const py = (s, p) => y(p.v) + laneOf.get(s.u.id);
     // Grid: hairlines, a firmer even-par line, red under-par labels, the turn, a tick for every hole.
     const step = hi - lo > 16 ? 5 : hi - lo > 8 ? 2 : 1;
     let grid = "";
@@ -1154,17 +1146,31 @@
     const best = Math.min(...rc.series.map((s) => s.end.v));
     const leaders = rc.series.filter((s) => s.end.v === best);
     const leadId = leaders.length === 1 ? leaders[0].u.id : null;
-    // Finish badges, nudged apart vertically when teams finish level.
-    const ends = rc.series.map((s) => ({ s, ly: py(s, s.end) })).sort((p, q) => p.ly - q.ly || p.s.slot - q.s.slot);
-    for (let i = 1; i < ends.length; i++) if (ends[i].ly - ends[i - 1].ly < 22) ends[i].ly = ends[i - 1].ly + 22;
-    const over = ends.length ? ends[ends.length - 1].ly - (m.t + ph) : 0;
-    if (over > 0) ends.forEach((e) => { e.ly -= over; });
-    const badgeY = new Map(ends.map((e) => [e.s.u.id, e.ly]));
+    // Score badges. Teams that have finished the round dock at the right margin (nudged apart when
+    // level). Teams still out on the course get their badge right beside their last hole with a short
+    // stub, so nothing is drawn across holes nobody has played yet.
+    const done = (s) => s.end.h >= rc.len;
+    const placed = [];
+    const fits = (bx, w, by) => placed.every((r) => bx + w + 4 <= r.x || r.x + r.w + 4 <= bx || Math.abs(r.y - by) >= 22);
+    const docked = rc.series.filter(done).map((s) => ({ s, ly: py(s, s.end) })).sort((p, q) => p.ly - q.ly || p.s.slot - q.s.slot);
+    for (let i = 1; i < docked.length; i++) if (docked[i].ly - docked[i - 1].ly < 22) docked[i].ly = docked[i - 1].ly + 22;
+    const over = docked.length ? docked[docked.length - 1].ly - (m.t + ph) : 0;
+    if (over > 0) docked.forEach((e) => { e.ly -= over; });
+    const badge = new Map();
+    docked.forEach((e) => { const w = pillW(e.s), bx = m.l + pw + 10; badge.set(e.s.u.id, { bx, by: e.ly, w }); placed.push({ x: bx, y: e.ly, w }); });
+    rc.series.filter((s) => !done(s)).sort((p, q) => q.end.h - p.end.h || p.end.v - q.end.v || p.slot - q.slot).forEach((s) => {
+      const w = pillW(s), ly = py(s, s.end);
+      const bx = Math.min(x(s.end.h) + 12, W - w - 4);
+      const tries = [0, 22, -22, 44, -44, 66, -66, 88, -88].map((d) => ly + d).filter((v) => v >= m.t - 4 && v <= m.t + ph + 4);
+      const by = tries.find((v) => fits(bx, w, v)) ?? ly;
+      badge.set(s.u.id, { bx, by, w });
+      placed.push({ x: bx, y: by, w });
+    });
     const series = [...rc.series].sort((a, b) => (a.u.id === leadId) - (b.u.id === leadId)).map((s) => {
       const pts = s.pts.map((p) => ({ x: x(p.h), y: py(s, p) }));
       const path = monotonePath(pts);
       const lead = s.u.id === leadId;
-      const by = badgeY.get(s.u.id), bx = m.l + pw + 10, w = pillW(s);
+      const { bx, by, w } = badge.get(s.u.id);
       const bn = badgeName(s);
       const label = `${bn ? `${esc(bn)} ` : ""}<tspan class="rc-badge-score">${fmtToPar(s.end.v)}</tspan>`;
       const changes = rc.changes.filter((c) => c.s.u.id === s.u.id).map((c) => {
@@ -1383,7 +1389,7 @@
             ${scramble ? `<p class="team-members">${card.members.map((m) => esc(m.name)).join(", ")}</p>` : team ? `<p class="team-members">Team ${esc(team.name)}</p>` : ""}
           </div>
           <div class="play-links">
-            ${S.devicePlayers.length === 1 && !scramble ? `<a class="link-small" href="#/join">Score for your group</a>` : ""}
+            ${S.devicePlayers.length === 1 ? `<a class="link-small" href="#/join">${scramble ? "Add a player" : "Score for your group"}</a>` : ""}
             ${S.state.teams.length ? `<button type="button" class="link-small" data-change-team>${team ? "Change team" : "Join a team"}</button>` : ""}
           </div>
         </div>

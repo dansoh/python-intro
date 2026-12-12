@@ -35,7 +35,8 @@
     view: null,
     mode: store.get("lb.mode", "gross"),
     sort: store.get("lb.sort", { key: "topar", dir: 1 }), // each viewer's own leaderboard sort
-    recapRound: null, // which round the Recap page shows (null = the latest one finished)
+    recapRound: null,
+    recapFocus: null, // a team spotlighted on the recap chart (tap its pill again to clear) // which round the Recap page shows (null = the latest one finished)
     viewRound: null, // multi-day: which round the board shows hole by hole (null = the latest being played)
     expanded: new Set(),
     ranks: new Map(),      // playerId -> last numeric rank, for movement arrows
@@ -616,7 +617,7 @@
       <tr class="row${open ? " open" : ""}${S.flash.has(p.id) ? " flash" : ""}${r.thru === holeCount() ? " finished" : ""}" data-id="${p.id}" tabindex="0" aria-expanded="${open}">
         <td class="c-pos">${esc(pos)}${bySkins ? "" : moveHtml}</td>
         <td class="c-player">
-          <span class="pname">${esc(p.name)}</span>${mine ? '<span class="you">You</span>' : ""}
+          ${p.isTeam ? teamDot(p.id) : ""}<span class="pname">${esc(p.name)}</span>${mine ? '<span class="you">You</span>' : ""}
           ${hcp(p) != null ? `<span class="hcp">${p.handicap}</span>` : ""}
           ${p.isTeam ? `<span class="members">${p.members.map((m) => esc(m.name)).join(", ") || "No players yet"}</span>` : ""}
         </td>
@@ -908,7 +909,7 @@
               ${sk.standings.map((r) => `
                 <tr class="${r.skins ? "" : "sk-zero"}">
                   <td class="c-pos">${r.skins ? esc(r.pos) : "–"}</td>
-                  <td class="c-player"><span class="pname">${esc(r.p.name)}</span>${isMine(r.p) ? '<span class="you">You</span>' : ""}</td>
+                  <td class="c-player">${teamFormat() ? teamDot(r.p.id) : ""}<span class="pname">${esc(r.p.name)}</span>${isMine(r.p) ? '<span class="you">You</span>' : ""}</td>
                   <td class="c-tot">${fmtSkins(r.skins)}</td>
                 </tr>`).join("")}
             </tbody>
@@ -922,8 +923,13 @@
   }
 
   // ----- Round recap -----
-  // Series colors (validated categorical palette, fixed order: a team keeps its color everywhere).
-  const SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+  // Team colors live in CSS (--team-N on cream, --team-N-dk on dark green, --team-N-on for text on a
+  // team-colored fill), so the chart, legend, tooltip, tables and badges all share one source.
+  // Slots follow the order teams were created; a team keeps its color everywhere.
+  const TEAM_SLOTS = 8;
+  const teamSlot = (state, id) => Math.max(0, boardUnits(state).findIndex((u) => u.id === id)) % TEAM_SLOTS;
+  const teamVar = (slot, kind = "") => `var(--team-${slot + 1}${kind})`;
+  const teamDot = (id) => `<i class="team-dot" style="background:${teamVar(teamSlot(S.state, id))}"></i>`;
 
   // Rounds someone has finished (or every round once the board is final): those get a recap.
   function recapRounds(state) {
@@ -938,7 +944,7 @@
   function computeRecap(state, rd) {
     const t = state.tournament, len = roundLen(), a = rd * len;
     const units = boardUnits(state).filter((u) => u.scores.some((x) => x != null));
-    const color = new Map(boardUnits(state).map((u, i) => [u.id, SERIES[i % SERIES.length]]));
+    const slot = (u) => teamSlot(state, u.id);
     const toParThrough = (u, end) => u.scores.slice(0, end).reduce((s, x, i) => s + (x == null ? 0 : x - t.pars[i]), 0);
     // The race: each unit's running tournament score, hole by hole through this round.
     const series = units.map((u) => {
@@ -950,7 +956,7 @@
         v += x - t.pars[a + j];
         pts.push({ h: j + 1, v });
       }
-      return { u, pts, color: color.get(u.id), end: pts[pts.length - 1] };
+      return { u, pts, slot: slot(u), color: teamVar(slot(u)), dark: teamVar(slot(u), "-dk"), end: pts[pts.length - 1] };
     }).filter((s) => s.pts.length > 1);
     // Lead changes: the sole leader after a hole differs from the last sole leader.
     const changes = []; let lastLeader = null;
@@ -968,7 +974,7 @@
     const rows = units.map((u) => {
       const sc = u.scores.slice(a, a + len), pr = t.pars.slice(a, a + len);
       const played = sc.filter((x) => x != null).length;
-      const c = { u, played, gross: 0, toPar: 0, eagles: 0, birdies: 0, pars: 0, bogeys: 0, worse: 0, color: color.get(u.id) };
+      const c = { u, played, gross: 0, toPar: 0, eagles: 0, birdies: 0, pars: 0, bogeys: 0, worse: 0, color: teamVar(slot(u)) };
       sc.forEach((x, j) => {
         if (x == null) return;
         const d = x - pr[j];
@@ -997,40 +1003,105 @@
     return { rd, len, series, changes, rows, field, toughest, easiest, shots, standings, low, finished: done.length, total: rows.length };
   }
 
-  // Running-score race chart: one line per team, better scores at the top, lead changes marked.
+  // Smooth curve through the points that never overshoots between holes (monotone cubic, as d3's
+  // curveMonotoneX): flat stretches stay flat, and a score only moves where it actually changed.
+  function monotonePath(pts) {
+    const n = pts.length;
+    if (n < 2) return "";
+    if (n === 2) return `M${pts[0].x},${pts[0].y}L${pts[1].x},${pts[1].y}`;
+    const dx = [], m = [], t = [];
+    for (let i = 0; i < n - 1; i++) { dx[i] = pts[i + 1].x - pts[i].x; m[i] = (pts[i + 1].y - pts[i].y) / dx[i]; }
+    t[0] = m[0]; t[n - 1] = m[n - 2];
+    for (let i = 1; i < n - 1; i++) {
+      if (m[i - 1] * m[i] <= 0) t[i] = 0;
+      else { const w1 = 2 * dx[i] + dx[i - 1], w2 = dx[i] + 2 * dx[i - 1]; t[i] = (w1 + w2) / (w1 / m[i - 1] + w2 / m[i]); }
+    }
+    let d = `M${pts[0].x},${pts[0].y}`;
+    for (let i = 0; i < n - 1; i++) {
+      const h = dx[i] / 3;
+      d += `C${pts[i].x + h},${pts[i].y + t[i] * h},${pts[i + 1].x - h},${pts[i + 1].y - t[i + 1] * h},${pts[i + 1].x},${pts[i + 1].y}`;
+    }
+    return d;
+  }
+
+  // The race: each team's running score hole by hole, better scores at the top.
   function raceChart(rc, width) {
-    const W = Math.max(300, Math.round(width)), H = W < 500 ? 260 : 320;
-    const m = { l: 34, r: W < 500 ? 76 : 108, t: 14, b: 30 };
+    const W = Math.max(300, Math.round(width)), narrow = W < 520, H = narrow ? 290 : 340;
+    const pillW = (s) => Math.round((s.u.name.slice(0, 10).length + fmtToPar(s.end.v).length + 1) * (narrow ? 6.6 : 7.2) + 24);
+    const m = { l: 34, r: Math.min(narrow ? 92 : 128, Math.max(...rc.series.map(pillW), 60) + 14), t: 26, b: 34 };
     const pw = W - m.l - m.r, ph = H - m.t - m.b;
     const vs = rc.series.flatMap((s) => s.pts.map((p) => p.v));
     let lo = Math.min(0, ...vs), hi = Math.max(0, ...vs);
     if (hi - lo < 4) { hi += 2; lo -= 2; }
+    lo -= 0.35; hi += 0.35; // breathing room so lanes and rings don't touch the edges
     const x = (h) => m.l + (h / rc.len) * pw;
-    const y = (v) => m.t + ((v - lo) / (hi - lo)) * ph; // lower (better) scores at the top
+    const y = (v) => m.t + ((v - lo) / (hi - lo)) * ph;
+    // Tie lanes: teams level after a hole run side by side (about 2px apart) instead of covering each other.
+    const lane = new Map();
+    for (let h = 0; h <= rc.len; h++) {
+      const groups = new Map();
+      rc.series.forEach((s) => { const p = s.pts.find((q) => q.h === h); if (p) groups.set(p.v, [...(groups.get(p.v) || []), s]); });
+      groups.forEach((g) => g.sort((a, b) => a.slot - b.slot).forEach((s, k) => lane.set(`${s.u.id}:${h}`, (k - (g.length - 1) / 2) * 2.25)));
+    }
+    const py = (s, p) => y(p.v) + (lane.get(`${s.u.id}:${p.h}`) || 0);
+    // Grid: hairlines, a firmer even-par line, red under-par labels, the turn, a tick for every hole.
     const step = hi - lo > 16 ? 5 : hi - lo > 8 ? 2 : 1;
     let grid = "";
     for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
-      grid += `<line class="rc-grid" x1="${m.l}" x2="${m.l + pw}" y1="${y(v)}" y2="${y(v)}"/><text class="rc-tick" x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${fmtToPar(v)}</text>`;
+      grid += `<line class="rc-grid${v === 0 ? " rc-par" : ""}" x1="${m.l}" x2="${m.l + pw}" y1="${y(v)}" y2="${y(v)}"/>`;
+      grid += `<text class="rc-tick${v < 0 ? " under" : ""}" x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${fmtToPar(v)}</text>`;
     }
-    const xt = rc.len <= 9 ? 1 : 3;
-    for (let h = xt; h <= rc.len; h += xt) grid += `<text class="rc-tick" x="${x(h)}" y="${H - 10}" text-anchor="middle">${h}</text>`;
-    grid += `<text class="rc-tick" x="${x(0)}" y="${H - 10}" text-anchor="middle">${rc.rd > 0 ? "R" + rc.rd : "Start"}</text>`;
-    // End labels, nudged apart so they never collide.
-    const ends = rc.series.map((s) => ({ s, ly: y(s.end.v) })).sort((p, q) => p.ly - q.ly);
-    for (let i = 1; i < ends.length; i++) if (ends[i].ly - ends[i - 1].ly < 14) ends[i].ly = ends[i - 1].ly + 14;
-    const over = ends.length ? ends[ends.length - 1].ly - (m.t + ph + 6) : 0;
+    for (let k = 9; k < rc.len; k += 9) {
+      grid += `<line class="rc-turn" x1="${x(k)}" x2="${x(k)}" y1="${m.t - 6}" y2="${m.t + ph}"/><text class="rc-turn-label" x="${x(k)}" y="${m.t - 10}" text-anchor="middle">Turn</text>`;
+    }
+    if (rc.len === 18) grid += `<text class="rc-nine" x="${x(4.5)}" y="${m.t - 10}" text-anchor="middle">Front 9</text><text class="rc-nine" x="${x(13.5)}" y="${m.t - 10}" text-anchor="middle">Back 9</text>`;
+    for (let h = 1; h <= rc.len; h++) grid += `<line class="rc-htick" x1="${x(h)}" x2="${x(h)}" y1="${m.t + ph}" y2="${m.t + ph + 4}"/>`;
+    const every = rc.len <= 9 ? 1 : 3;
+    grid += `<text class="rc-xlabel" x="${x(0)}" y="${H - 12}" text-anchor="middle">${rc.rd > 0 ? `R${rc.rd}` : "Start"}</text>`;
+    for (let h = every; h <= rc.len; h += every) grid += `<text class="rc-xlabel" x="${x(h)}" y="${H - 12}" text-anchor="middle">${h}</text>`;
+    // The sole leader at the finish gets a warm glow and a faint wash beneath the line.
+    const best = Math.min(...rc.series.map((s) => s.end.v));
+    const leaders = rc.series.filter((s) => s.end.v === best);
+    const leadId = leaders.length === 1 ? leaders[0].u.id : null;
+    // Finish badges, nudged apart vertically when teams finish level.
+    const ends = rc.series.map((s) => ({ s, ly: py(s, s.end) })).sort((p, q) => p.ly - q.ly || p.s.slot - q.s.slot);
+    for (let i = 1; i < ends.length; i++) if (ends[i].ly - ends[i - 1].ly < 22) ends[i].ly = ends[i - 1].ly + 22;
+    const over = ends.length ? ends[ends.length - 1].ly - (m.t + ph) : 0;
     if (over > 0) ends.forEach((e) => { e.ly -= over; });
-    const lines = rc.series.map((s) => `<polyline class="rc-line" stroke="${s.color}" points="${s.pts.map((p) => `${x(p.h)},${y(p.v)}`).join(" ")}"/>`).join("");
-    const labels = ends.map((e) => `
-      <line class="rc-leader" x1="${x(e.s.end.h) + 4}" x2="${m.l + pw + 6}" y1="${y(e.s.end.v)}" y2="${e.ly}"/>
-      <circle cx="${x(e.s.end.h)}" cy="${y(e.s.end.v)}" r="3.5" fill="${e.s.color}" class="rc-ring"/>
-      <text class="rc-end" x="${m.l + pw + 10}" y="${e.ly + 4}"><tspan class="rc-end-name">${esc(e.s.u.name.length > 12 ? e.s.u.name.slice(0, 11) + "…" : e.s.u.name)}</tspan> ${fmtToPar(e.s.end.v)}</text>`).join("");
-    const marks = rc.changes.map((c) => `<circle class="rc-change rc-ring" cx="${x(c.h)}" cy="${y(c.v)}" r="5" fill="${c.s.color}"><title>Hole ${c.h}: ${esc(c.s.u.name)} takes the lead</title></circle>`).join("");
+    const badgeY = new Map(ends.map((e) => [e.s.u.id, e.ly]));
+    const series = [...rc.series].sort((a, b) => (a.u.id === leadId) - (b.u.id === leadId)).map((s) => {
+      const pts = s.pts.map((p) => ({ x: x(p.h), y: py(s, p) }));
+      const path = monotonePath(pts);
+      const lead = s.u.id === leadId;
+      const by = badgeY.get(s.u.id), bx = m.l + pw + 10, w = pillW(s);
+      const label = `${esc(s.u.name.length > 10 ? s.u.name.slice(0, 9) + "…" : s.u.name)} <tspan class="rc-badge-score">${fmtToPar(s.end.v)}</tspan>`;
+      const changes = rc.changes.filter((c) => c.s.u.id === s.u.id).map((c) => {
+        const cy = py(s, { h: c.h, v: c.v });
+        return `<g class="rc-change"><circle cx="${x(c.h)}" cy="${cy}" r="10.5" style="fill:${s.color}" class="rc-halo"/><circle cx="${x(c.h)}" cy="${cy}" r="6.5" style="stroke:${s.color}" class="rc-ring"/><title>Hole ${c.h}: ${esc(s.u.name)} takes the lead</title></g>`;
+      }).join("");
+      return `<g class="rc-series${lead ? " rc-lead" : ""}" data-id="${s.u.id}">
+        ${lead ? `<path class="rc-wash" d="${path}L${pts[pts.length - 1].x},${m.t + ph}L${pts[0].x},${m.t + ph}Z"/>` : ""}
+        <path class="rc-line" d="${path}" style="stroke:${s.color}"${lead ? ' filter="url(#rc-glow)"' : ""}/>
+        ${changes}
+        <path class="rc-connector" d="M${pts[pts.length - 1].x + 4},${pts[pts.length - 1].y}C${bx - 6},${pts[pts.length - 1].y},${bx - 10},${by},${bx},${by}" style="stroke:${s.color}"/>
+        <circle class="rc-endpoint" cx="${pts[pts.length - 1].x}" cy="${pts[pts.length - 1].y}" r="3.5" style="fill:${s.color}"/>
+        <rect class="rc-badge" x="${bx}" y="${by - 10}" width="${w}" height="20" rx="10" style="fill:${s.color}"/>
+        <text class="rc-badge-text" x="${bx + w / 2}" y="${by + 4}" text-anchor="middle" style="fill:${teamVar(s.slot, "-on")}">${label}</text>
+      </g>`;
+    }).join("");
+    const lead = rc.series.find((s) => s.u.id === leadId);
     return `<svg class="race" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Running score by hole for each ${teamFormat() ? "team" : "player"} in round ${rc.rd + 1}; ${rc.changes.length} lead change${rc.changes.length === 1 ? "" : "s"}. The table below has the same numbers.">
-      ${grid}${lines}${marks}${labels}
-      <line class="rc-cross" x1="0" x2="0" y1="${m.t}" y2="${m.t + ph}" visibility="hidden"/>
-      <rect class="rc-hit" x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="transparent" data-l="${m.l}" data-w="${pw}"/>
+      <defs>
+        <filter id="rc-glow" x="-10%" y="-40%" width="120%" height="180%"><feDropShadow dx="0" dy="0" stdDeviation="2.6" flood-color="#f4c430" flood-opacity="0.55"/></filter>
+        ${lead ? `<linearGradient id="rc-wash" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:${lead.color};stop-opacity:0.16"/><stop offset="1" style="stop-color:${lead.color};stop-opacity:0"/></linearGradient>` : ""}
+      </defs>
+      ${grid}
+      <g class="rc-plot">${series}</g>
+      <line class="rc-cross" x1="0" x2="0" y1="${m.t - 4}" y2="${m.t + ph}" visibility="hidden"/>
+      <g class="rc-active"></g>
+      <rect class="rc-hit" x="${m.l}" y="${m.t - 6}" width="${pw}" height="${ph + 12}" fill="transparent" data-l="${m.l}" data-w="${pw}"/>
     </svg>`;
+    // (geometry for the scrubber is read back off the SVG: see renderRecap)
   }
 
   function renderRecap() {
@@ -1064,13 +1135,13 @@
         </div>
         <div class="board-card recap-chart-card">
           <div class="board-bar"><div><h2 class="board-title">The race</h2><p class="board-meta">Running score after each hole${multi && rc.rd ? ", carrying earlier rounds" : ""}. Rings mark lead changes. Tap the chart for the standings at any hole.</p></div></div>
-          <div class="rc-legend">${rc.series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.u.name)}</span>`).join("")}</div>
+          <div class="rc-legend" role="group" aria-label="Spotlight a ${unit}">${[...rc.series].sort((a, b) => a.end.v - b.end.v || a.slot - b.slot).map((s) => `<button type="button" class="rc-pill${S.recapFocus === s.u.id ? " on" : ""}" data-focus="${s.u.id}" aria-pressed="${S.recapFocus === s.u.id}"><i style="background:${s.color}"></i><span>${esc(s.u.name)}</span><b>${fmtToPar(s.end.v)}</b></button>`).join("")}</div>
           <div class="rc-wrap" id="rc-wrap"><div class="rc-tip" id="rc-tip" hidden></div></div>
           <table class="lb sk-table rc-table">
             <thead><tr><th class="c-pos" scope="col">Pos</th><th class="c-player" scope="col">${unit === "team" ? "Team" : "Player"}</th><th scope="col">Round</th><th scope="col">Birdies+</th><th scope="col">Pars</th><th scope="col">Bogeys+</th><th class="c-tot" scope="col">${multi ? "Overall" : "To Par"}</th></tr></thead>
             <tbody>${rc.standings.map((c, i) => `<tr>
               <td class="c-pos">${rc.standings.findIndex((o) => o.after === c.after) + 1}</td>
-              <td class="c-player"><i class="rc-key" style="background:${c.color}"></i><span class="pname">${esc(c.u.name)}</span></td>
+              <td class="c-player"><i class="team-dot" style="background:${c.color}"></i><span class="pname">${esc(c.u.name)}</span></td>
               <td>${c.gross} <span class="${toParClass(c.toPar)}">(${fmtToPar(c.toPar)})</span>${c.played < rc.len ? ` <span class="muted-inline">thru ${c.played}</span>` : ""}</td>
               <td>${c.birdies + c.eagles}</td><td>${c.pars}</td><td>${c.bogeys + c.worse}</td>
               <td class="c-tot"><span class="${toParClass(c.after)}">${fmtToPar(c.after)}</span></td></tr>`).join("")}</tbody>
@@ -1084,22 +1155,45 @@
       </div>`;
     el.querySelectorAll("[data-recap]").forEach((b) => b.addEventListener("click", () => { S.recapRound = +b.dataset.recap; renderRecap(); }));
     const wrap = $("#rc-wrap", el);
-    wrap.insertAdjacentHTML("afterbegin", raceChart(rc, wrap.clientWidth));
-    // Crosshair + tooltip: snaps to the nearest hole and lists everyone's score there.
-    const svg = wrap.querySelector("svg"), hit = svg.querySelector(".rc-hit"), cross = svg.querySelector(".rc-cross"), tip = $("#rc-tip", el);
+    wrap.insertAdjacentHTML("afterbegin", raceChart(rc, wrap.clientWidth - 16));
+    const svg = wrap.querySelector("svg"), hit = svg.querySelector(".rc-hit"), cross = svg.querySelector(".rc-cross");
+    const active = svg.querySelector(".rc-active"), tip = $("#rc-tip", el);
+    // Spotlight: a tapped pill keeps one team at full strength and dims the rest; hovering previews it.
+    const spotlight = (id) => {
+      svg.classList.toggle("has-focus", !!id);
+      svg.querySelectorAll(".rc-series").forEach((g) => g.classList.toggle("focused", g.dataset.id === id));
+    };
+    spotlight(S.recapFocus);
+    el.querySelectorAll("[data-focus]").forEach((b) => {
+      b.addEventListener("click", () => { S.recapFocus = S.recapFocus === b.dataset.focus ? null : b.dataset.focus; renderRecap(); });
+      b.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") spotlight(b.dataset.focus); });
+      b.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") spotlight(S.recapFocus); });
+    });
+    // Scrubber: snaps to the nearest hole, puts a dot on every line there, and keeps the tooltip beside
+    // (never over) the crosshair: right of it early in the round, left of it from two-thirds on.
+    const lineY = (s, h) => ({ p: [...s.pts].reverse().find((q) => q.h <= h) });
     const show = (evt) => {
       const box = svg.getBoundingClientRect(), sx = svg.viewBox.baseVal.width / box.width;
-      const px = (evt.clientX - box.left) * sx, l = +hit.dataset.l, w = +hit.dataset.w;
-      const h = Math.max(0, Math.min(rc.len, Math.round(((px - l) / w) * rc.len)));
-      const at = rc.series.map((s) => ({ s, p: [...s.pts].reverse().find((p) => p.h <= h) })).filter((q) => q.p).sort((p, q) => p.p.v - q.p.v);
+      const l = +hit.dataset.l, w = +hit.dataset.w;
+      const h = Math.max(0, Math.min(rc.len, Math.round((((evt.clientX - box.left) * sx) - l) / w * rc.len)));
       const cx = l + (h / rc.len) * w;
       cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
-      tip.innerHTML = `<b>${h ? `After hole ${h}` : "Start of round"}</b>${at.map((q) => `<span><i style="background:${q.s.color}"></i>${esc(q.s.u.name)}<em>${fmtToPar(q.p.v)}${q.p.h < h ? ` thru ${q.p.h}` : ""}</em></span>`).join("")}`;
+      const at = rc.series.map((s) => ({ s, p: lineY(s, h).p })).filter((q) => q.p).sort((a, b) => a.p.v - b.p.v || a.s.slot - b.s.slot);
+      active.innerHTML = at.filter((q) => q.p.h === h).map((q) => {
+        const line = svg.querySelector(`.rc-series[data-id="${q.s.u.id}"] .rc-line`);
+        // find the curve's y at this x by walking the path (exact even with tie lanes)
+        let a = 0, b = line.getTotalLength();
+        for (let k = 0; k < 24; k++) { const mid = (a + b) / 2; if (line.getPointAtLength(mid).x < cx) a = mid; else b = mid; }
+        const pt = line.getPointAtLength((a + b) / 2);
+        return `<circle class="rc-dot" cx="${cx}" cy="${pt.y}" r="5" style="fill:${q.s.color}"/>`;
+      }).join("");
+      tip.innerHTML = `<b>${h ? `After hole ${h}` : rc.rd ? `Start of round ${rc.rd + 1}` : "Start of round"}</b>${at.map((q) => `<span><i style="background:${q.s.dark}"></i>${esc(q.s.u.name)}<em>${fmtToPar(q.p.v)}${q.p.h < h ? `<small> thru ${q.p.h}</small>` : ""}</em></span>`).join("")}`;
       tip.hidden = false;
-      const tx = cx / sx;
-      tip.style.left = `${Math.min(Math.max(tx - tip.offsetWidth / 2, 0), box.width - tip.offsetWidth)}px`;
+      const px = cx / sx + (box.left - wrap.getBoundingClientRect().left), gap = 16; // crosshair x within the wrapper
+      const left = h > rc.len * (2 / 3) ? px - gap - tip.offsetWidth : px + gap;
+      tip.style.left = `${Math.max(4, Math.min(left, wrap.clientWidth - tip.offsetWidth - 4))}px`;
     };
-    const hide = () => { cross.setAttribute("visibility", "hidden"); tip.hidden = true; };
+    const hide = () => { cross.setAttribute("visibility", "hidden"); active.innerHTML = ""; tip.hidden = true; };
     hit.addEventListener("pointermove", show);
     hit.addEventListener("pointerdown", show);
     hit.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hide(); });
@@ -1297,7 +1391,7 @@
         </div>
         ${teams.length ? `<div class="team-pick">${teams.map((tm) => {
           const members = S.state.players.filter((x) => x.teamId === tm.id);
-          return `<button type="button" class="team-opt${tm.id === p.teamId ? " on" : ""}" data-team="${tm.id}"><b>${esc(tm.name)}</b><small>${members.map((m) => esc(m.name)).join(", ") || "No players yet"}</small></button>`;
+          return `<button type="button" class="team-opt${tm.id === p.teamId ? " on" : ""}" data-team="${tm.id}"><b>${teamFormat() ? teamDot(tm.id) : ""}${esc(tm.name)}</b><small>${members.map((m) => esc(m.name)).join(", ") || "No players yet"}</small></button>`;
         }).join("")}</div>` : `<p class="locked-note">The host hasn't set up teams yet. This page updates as soon as they do.</p>`}
         ${team || !teamFormat() ? `<button type="button" class="link-small" data-cancel>${team ? `Stay on ${esc(team.name)}` : "Skip for now"}</button>` : ""}
       </div>`;
@@ -1507,7 +1601,7 @@
       ${teams.length ? `<ul class="plist">${teams.map((tm) => {
         const members = S.state.players.filter((p) => p.teamId === tm.id);
         return `<li data-team="${tm.id}">
-          <div class="pl-main"><span class="pname">${esc(tm.name)}</span><span class="muted">${members.map((m) => esc(m.name)).join(", ") || "No players yet"}</span></div>
+          <div class="pl-main"><span class="pname">${teamFormat() ? teamDot(tm.id) : ""}${esc(tm.name)}</span><span class="muted">${members.map((m) => esc(m.name)).join(", ") || "No players yet"}</span></div>
           <div class="pl-actions">
             <button type="button" class="btn btn-ghost btn-sm" data-act="rename">Rename</button>
             <button type="button" class="btn btn-danger btn-sm" data-act="remove">Remove</button>

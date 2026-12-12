@@ -25,6 +25,16 @@
   --panel-line: rgba(244, 196, 48, 0.22);
   --radius: 14px;
   --shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 18px 40px -18px rgba(0, 0, 0, 0.55);
+  /* Team colors (validated as a set: CVD-safe in this order, 3:1+ on cream). -dk = tints for dark green,
+     -on = text on a team-colored fill. A team keeps its slot (creation order) everywhere. */
+  --team-1: #24548F; --team-1-dk: #5A9AE0; --team-1-on: #ffffff;  /* heritage navy */
+  --team-2: #C05621; --team-2-dk: #E2794A; --team-2-on: #ffffff;  /* azalea terracotta */
+  --team-3: #0E8166; --team-3-dk: #22AE8C; --team-3-on: #ffffff;  /* cypress spruce */
+  --team-4: #B7791F; --team-4-dk: #C09423; --team-4-on: #16241b;  /* championship burnished gold */
+  --team-5: #B83280; --team-5-dk: #D8579F; --team-5-on: #ffffff;  /* azalea rose */
+  --team-6: #6B7F1F; --team-6-dk: #8FA431; --team-6-on: #ffffff;  /* olive */
+  --team-7: #7E4FA8; --team-7-dk: #8463D6; --team-7-on: #ffffff;  /* plum */
+  --team-8: #1F8FB8; --team-8-dk: #3AAFC0; --team-8-on: #16241b;  /* sky */
   --serif: "Libre Caslon Text", Georgia, "Times New Roman", serif;
   --sans: "Libre Franklin", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   color-scheme: dark;
@@ -989,29 +999,63 @@ body.is-tv .main { max-width: none; padding: 24px 32px; }
 .recap-tiles { grid-template-columns: repeat(4, 1fr); margin: 0; }
 @media (max-width: 640px) { .recap-tiles { grid-template-columns: repeat(2, 1fr); } }
 .recap-chart-card { margin: 0; }
-.rc-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 12px 16px 0; font-size: 0.82rem; font-weight: 600; color: var(--ink); }
-.rc-legend span, .rc-tip span { display: inline-flex; align-items: center; gap: 6px; }
-.rc-legend i, .rc-tip i, .rc-key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; flex: none; }
-.rc-key { margin-right: 8px; vertical-align: middle; }
-.rc-wrap { position: relative; padding: 4px 8px 8px; }
-.race { display: block; max-width: 100%; height: auto; touch-action: pan-y; }
-.race .rc-grid { stroke: rgba(22, 36, 27, 0.1); stroke-width: 1; }
-.race .rc-tick { font-family: var(--sans); font-size: 11px; fill: var(--ink-soft); }
-.race .rc-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.race .rc-ring { stroke: var(--paper); stroke-width: 2; }
-.race .rc-leader { stroke: rgba(22, 36, 27, 0.25); stroke-width: 1; }
-.race .rc-end { font-family: var(--sans); font-size: 12px; font-weight: 700; fill: var(--ink); }
-.race .rc-end-name { font-weight: 600; fill: var(--ink-soft); }
-.race .rc-cross { stroke: var(--ink-soft); stroke-width: 1; }
-.race .rc-hit { cursor: crosshair; }
-.rc-tip {
-  position: absolute; top: 8px; z-index: 2; pointer-events: none;
-  display: grid; gap: 3px; min-width: 150px; padding: 8px 10px;
-  background: var(--green-900); color: var(--cream); border-radius: 8px;
-  font-size: 0.78rem; box-shadow: 0 8px 20px -8px rgba(0, 0, 0, 0.6);
+.team-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; flex: none; box-shadow: 0 0 0 2px var(--paper); }
+
+/* Legend pills: tap to spotlight a team */
+.rc-legend { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 16px 2px; }
+.rc-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 34px; padding: 4px 12px 4px 10px; border-radius: 999px;
+  border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink);
+  font-size: 0.82rem; font-weight: 600; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
-.rc-tip b { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--gold); }
-.rc-tip em { font-style: normal; font-weight: 700; margin-left: auto; padding-left: 10px; }
+.rc-pill i { width: 10px; height: 10px; border-radius: 50%; }
+.rc-pill b { font-variant-numeric: tabular-nums; font-weight: 800; }
+.rc-pill:hover { border-color: var(--ink-soft); }
+.rc-pill.on { background: var(--cream); border-color: var(--ink); box-shadow: 0 0 0 2px var(--gold); }
+.rc-pill:focus-visible { outline: 2px solid var(--gold-deep); outline-offset: 2px; }
+
+.rc-wrap { position: relative; padding: 6px 8px 10px; }
+.race { display: block; max-width: 100%; height: auto; touch-action: pan-y; font-variant-numeric: tabular-nums; }
+.race .rc-grid { stroke: rgba(22, 36, 27, 0.08); stroke-width: 1; }
+.race .rc-grid.rc-par { stroke: rgba(22, 36, 27, 0.32); stroke-width: 1.5; }
+.race .rc-tick { font-family: var(--sans); font-size: 11px; font-weight: 700; fill: var(--ink-soft); }
+.race .rc-tick.under { fill: var(--under); }
+.race .rc-xlabel { font-family: var(--sans); font-size: 11px; font-weight: 600; fill: var(--ink-soft); }
+.race .rc-htick { stroke: rgba(22, 36, 27, 0.28); stroke-width: 1; }
+.race .rc-turn { stroke: rgba(0, 103, 71, 0.45); stroke-width: 1; stroke-dasharray: 3 4; }
+.race .rc-turn-label, .race .rc-nine { font-family: var(--sans); font-size: 9.5px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; fill: var(--augusta); }
+.race .rc-nine { fill: var(--ink-soft); opacity: 0.75; }
+.race .rc-line { fill: none; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; transition: opacity 0.2s, stroke-width 0.2s; }
+.race .rc-lead .rc-line { stroke-width: 3.5; }
+.race .rc-wash { fill: url(#rc-wash); stroke: none; }
+.race .rc-connector { fill: none; stroke-width: 1.25; opacity: 0.55; }
+.race .rc-endpoint { stroke: var(--paper); stroke-width: 2; }
+.race .rc-badge { stroke: var(--paper); stroke-width: 1.5; }
+.race .rc-badge-text { font-family: var(--sans); font-size: 11.5px; font-weight: 700; }
+.race .rc-badge-score { font-weight: 800; }
+.race .rc-halo { opacity: 0.16; }
+.race .rc-ring { fill: var(--paper); stroke-width: 2.75; }
+.race .rc-series { transition: opacity 0.2s; }
+.race.has-focus .rc-series:not(.focused) { opacity: 0.22; }
+.race.has-focus .rc-series.focused .rc-line { stroke-width: 4.25; }
+.race .rc-cross { stroke: var(--gold-deep); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.race .rc-dot { stroke: var(--paper); stroke-width: 2.25; }
+.race .rc-hit { cursor: crosshair; }
+
+/* Scrubber tooltip: Masters green, sits beside the crosshair (never over it) */
+.rc-tip {
+  position: absolute; top: 34px; z-index: 2; pointer-events: none;
+  display: grid; gap: 4px; min-width: 156px; padding: 9px 11px;
+  background: var(--green-900); color: var(--cream); border: 1px solid rgba(244, 196, 48, 0.35); border-radius: 10px;
+  font-size: 0.8rem; font-variant-numeric: tabular-nums; box-shadow: 0 10px 24px -10px rgba(0, 0, 0, 0.65);
+}
+.rc-tip b { font-size: 0.68rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); margin-bottom: 2px; }
+.rc-tip span { display: flex; align-items: center; gap: 7px; }
+.rc-tip i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.rc-tip em { font-style: normal; font-weight: 800; margin-left: auto; padding-left: 12px; }
+.rc-tip small { font-weight: 500; opacity: 0.7; }
 .rc-table td { text-align: center; }
 .rc-table td.c-player { text-align: left; }
 .rc-table th { white-space: nowrap; }

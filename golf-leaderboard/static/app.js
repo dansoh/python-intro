@@ -617,7 +617,7 @@
       <tr class="row${open ? " open" : ""}${S.flash.has(p.id) ? " flash" : ""}${r.thru === holeCount() ? " finished" : ""}" data-id="${p.id}" tabindex="0" aria-expanded="${open}">
         <td class="c-pos">${esc(pos)}${bySkins ? "" : moveHtml}</td>
         <td class="c-player">
-          ${p.isTeam ? teamDot(p.id) : ""}<span class="pname">${esc(p.name)}</span>${mine ? '<span class="you">You</span>' : ""}
+          <span class="pname-line">${p.isTeam ? teamDot(p.id) : ""}<span class="pname">${esc(p.name)}</span>${mine ? '<span class="you">You</span>' : ""}</span>
           ${hcp(p) != null ? `<span class="hcp">${p.handicap}</span>` : ""}
           ${p.isTeam ? `<span class="members">${p.members.map((m) => esc(m.name)).join(", ") || "No players yet"}</span>` : ""}
         </td>

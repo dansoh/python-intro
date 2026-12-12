@@ -1074,3 +1074,14 @@ body.is-tv .main { max-width: none; padding: 24px 32px; }
 .tab-short { display: none; }
 @media (max-width: 480px) { .tab-long { display: none; } .tab-short { display: inline; } }
 .rc-table thead .c-tot { font-family: var(--sans); font-size: 0.68rem; }
+/* keep a team's color dot on the same line as its name */
+.pname-line { white-space: nowrap; }
+@media (max-width: 480px) {
+  .lb td.c-player .pname-line { white-space: normal; display: flex; align-items: baseline; flex-wrap: nowrap; }
+  .lb td.c-player .pname-line .pname { min-width: 0; overflow-wrap: anywhere; }
+  .lb td.c-player .team-dot { margin-right: 6px; }
+}
+/* TV: multi-day columns sized for the room */
+.tv-lb thead th.c-today, .tv-lb thead th.c-rd { color: #fff; font-size: 0.9rem; }
+.tv-lb .c-today { font-size: 1.5rem; width: 90px; }
+.tv-lb td.c-rd { font-size: 1.15rem; width: 64px; }

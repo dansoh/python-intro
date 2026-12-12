@@ -62,8 +62,9 @@
   function fmtToPar(n, started = true) {
     if (!started) return "–";
     if (n === 0) return "E";
-    return n > 0 ? `+${n}` : String(n);
+    return n > 0 ? `+${n}` : `\u2212${-n}`; // a true minus: as wide as the plus, so scores line up
   }
+  const fmtAvg = (x) => `${x > 0 ? "+" : x < 0 ? "\u2212" : ""}${Math.abs(x).toFixed(2)}`;
   const toParClass = (n, started = true) => (!started ? "tp-none" : n < 0 ? "tp-under" : n > 0 ? "tp-over" : "tp-even");
 
   function timeAgo(ts) {
@@ -414,7 +415,7 @@
           <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M20 8v48" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M22 9l24 9-24 9z" fill="var(--gold)"/><ellipse cx="20" cy="56" rx="12" ry="3" fill="currentColor" opacity=".25"/></svg>
           <h2>The field is empty</h2>
           <p>Nobody has teed off yet. Be the first name on the board.</p>
-          <a class="btn btn-gold" href="#/join">Join the tournament</a>
+          <a class="btn btn-gold" href="#/join">Join the Tournament</a>
         </div>`;
       return;
     }
@@ -567,7 +568,7 @@
     const totals = teamTotals(state, mode);
     return `
       <div class="board-card team-totals">
-        <div class="board-bar"><div><h2 class="board-title">Team totals</h2><p class="board-meta">Each team's players added together</p></div></div>
+        <div class="board-bar"><div><h2 class="board-title">Team Totals</h2><p class="board-meta">Each team's players added together</p></div></div>
         <table class="lb sk-table">
           <thead><tr><th class="c-pos" scope="col">Pos</th><th class="c-player" scope="col">Team</th><th class="c-topar" scope="col">To Par</th><th class="c-tot" scope="col">Strokes</th></tr></thead>
           <tbody>
@@ -718,7 +719,7 @@
     });
     const leaderText = !started.length
       ? "Waiting to tee off"
-      : leaders.length > 1 ? `${leaders.length}-way tie` : esc(leaders[0].p.name);
+      : leaders.length > 1 ? `${leaders.length}\u2011way tie` : esc(leaders[0].p.name);
     const leadCrest = started.length && leaders.length === 1 && leaders[0].p.isTeam ? crest(leaders[0].p.id) : "";
     const toGo = rows.length - started.length;
     return `
@@ -741,7 +742,7 @@
         <div class="rb">
           <span class="rb-label"><span class="lg-only">Toughest hole</span><span class="sm-only">Toughest</span></span>
           <span class="rb-num">${toughest ? toughest.hole : "–"}</span>
-          <span class="rb-foot">${toughest ? `${toughest.avg >= 0 ? "+" : ""}${toughest.avg.toFixed(2)} avg` : "no scores yet"}</span>
+          <span class="rb-foot">${toughest ? `${fmtAvg(toughest.avg)} avg` : "no scores yet"}</span>
         </div>
       </div>`;
   }
@@ -1362,7 +1363,7 @@
     const holeRow = (hh) => `<li>
       <span class="rc-med"><b>${hh.j + 1}</b><small>Par ${hh.par}</small></span>
       <span class="rc-bar ${hh.avg > 0 ? "over" : "under"}" aria-hidden="true"><i style="width:${Math.max(6, Math.round((Math.abs(hh.avg) / maxAvg) * 100))}%"></i></span>
-      <span class="rc-val ${hh.avg > 0 ? "over" : "under"}">${hh.avg > 0 ? "+" : ""}${hh.avg.toFixed(2)}<small>avg</small></span>
+      <span class="rc-val ${hh.avg > 0 ? "over" : "under"}">${fmtAvg(hh.avg)}<small>avg</small></span>
     </li>`;
     el.innerHTML = `
       <div class="recap">
@@ -1379,7 +1380,7 @@
           <div class="rb"><span class="rb-label"><span class="lg-only">Lead changes</span><span class="sm-only">Lead chg</span></span><span class="rb-num">${rc.changes.length}</span><span class="rb-foot">${rc.changes.length ? `last: hole ${rc.changes[rc.changes.length - 1].h}` : "wire to wire"}</span></div>
         </div>
         <div class="board-card recap-chart-card">
-          <div class="board-bar"><div><h2 class="board-title">The race</h2><p class="board-meta">Running score after each hole${multi && rc.rd ? ", carrying earlier rounds" : ""}. Rings mark lead changes. Tap the chart for the standings at any hole, or replay it from the first tee.</p></div></div>
+          <div class="board-bar"><div><h2 class="board-title">The Race</h2><p class="board-meta">Running score after each hole${multi && rc.rd ? ", carrying earlier rounds" : ""}. Rings mark lead changes. Tap the chart for the standings at any hole, or replay it from the first tee.</p></div></div>
           <div class="rc-legend" role="group" aria-label="Spotlight a ${unit}">${[...rc.series].sort((a, b) => a.end.v - b.end.v || a.slot - b.slot).map((s) => `<button type="button" class="rc-pill${S.recapFocus === s.u.id ? " on" : ""}" data-focus="${s.u.id}" aria-pressed="${S.recapFocus === s.u.id}"><i style="background:${s.color}"></i><span>${esc(s.u.name)}</span><b>${fmtToPar(s.end.v)}</b></button>`).join("")}</div>
           <div class="rc-wrap" id="rc-wrap"><div class="rc-tip" id="rc-tip" hidden></div></div>
           <div class="rc-replay">
@@ -1560,8 +1561,8 @@
             ${scramble ? `<p class="team-members">${card.members.map((m) => esc(m.name)).join(", ")}</p>` : team ? `<p class="team-members">Team ${esc(team.name)}</p>` : ""}
           </div>
           <div class="play-links">
-            ${S.devicePlayers.length === 1 ? `<a class="link-small" href="#/join">${scramble ? "Add a player" : "Score for your group"}</a>` : ""}
-            ${S.state.teams.length ? `<button type="button" class="link-small" data-change-team>${team ? "Change team" : "Join a team"}</button>` : ""}
+            ${S.devicePlayers.length === 1 ? `<a class="link-small" href="#/join"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>${scramble ? "Add a player" : "Score for your group"}</a>` : ""}
+            ${S.state.teams.length ? `<button type="button" class="link-small" data-change-team>${team ? `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5.5h9.5M10 3l2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13"/></svg>Change team` : `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>Join a team`}</button>` : ""}
           </div>
         </div>
 
@@ -1608,7 +1609,7 @@
           <div class="play-actions">
             <button type="button" class="btn btn-ghost" data-nav="-1" ${h === 0 ? "disabled" : ""}>← Prev</button>
             <button type="button" class="btn btn-gold btn-save" data-save ${locked ? "disabled" : ""}>
-              ${dirty ? (h === holeCount() - 1 ? "Save & finish" : "Save & next") : h === holeCount() - 1 ? "Saved" : "Next →"}
+              ${dirty ? (h === holeCount() - 1 ? "Save & Finish" : "Save & Next") : h === holeCount() - 1 ? "Saved" : "Next →"}
             </button>
           </div>
           ${saved != null && !locked ? `<button type="button" class="link-small clear-hole" data-clear>Clear this hole</button>` : ""}
@@ -1771,7 +1772,7 @@
             </select>
           </label>` : ""}
           <p class="form-error" id="join-error" role="alert"></p>
-          <button class="btn btn-gold btn-block" type="submit">${onDevice.length ? "Add player" : "Tee it up"}</button>
+          <button class="btn btn-gold btn-block" type="submit">${onDevice.length ? "Add Player" : "Tee It Up"}</button>
         </form>`}
         ${onDevice.length ? `
           <div class="on-device">
@@ -1841,7 +1842,7 @@
         <div class="admin">
           <div class="admin-head">
             <h2>Tournament host</h2>
-            <button type="button" class="btn btn-ghost btn-sm" id="admin-lock">Lock admin</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="admin-lock">Lock Admin</button>
           </div>
           <div class="admin-grid">
             <section class="panel" id="panel-invite"></section>
@@ -1878,7 +1879,7 @@
       <p class="muted">Format: <b>${FORMAT_LABELS[fmt()]}</b> (change it under Tournament). Players pick their team when they join; you can move them in the Players list below.</p>
       <form class="form form-inline team-form" id="team-form" novalidate>
         <label class="field"><span>Team name <em>*</em></span><input name="name" maxlength="32" required placeholder="e.g. Eagles"></label>
-        <button class="btn btn-gold" type="submit">Add team</button>
+        <button class="btn btn-gold" type="submit">Add Team</button>
       </form>
       ${teams.length ? `<ul class="plist">${teams.map((tm) => {
         const members = S.state.players.filter((p) => p.teamId === tm.id);
@@ -1924,7 +1925,7 @@
         <div class="invite-side">
           <code class="url">${esc(siteUrl())}</code>
           <div class="btn-row">
-            <button type="button" class="btn btn-gold btn-sm" id="copy-url">Copy link</button>
+            <button type="button" class="btn btn-gold btn-sm" id="copy-url">Copy Link</button>
             <a class="btn btn-ghost btn-sm" href="#/tv">Clubhouse TV</a>
           </div>
         </div>
@@ -2018,7 +2019,7 @@
       <form class="form form-inline" id="add-form" novalidate>
         <label class="field"><span>Player name <em>*</em></span><input name="name" maxlength="32" required></label>
         <label class="field field-sm"><span>Handicap</span><input name="handicap" inputmode="decimal"></label>
-        <button class="btn btn-gold" type="submit">Add player</button>
+        <button class="btn btn-gold" type="submit">Add Player</button>
       </form>
       ${players.length ? `
       <ul class="plist">
@@ -2035,7 +2036,7 @@
                 ${S.state.teams.map((tm) => `<option value="${tm.id}" ${tm.id === p.teamId ? "selected" : ""}>${esc(tm.name)}</option>`).join("")}
               </select>` : ""}
               <button type="button" class="btn btn-ghost btn-sm" data-act="edit">Edit</button>
-              <button type="button" class="btn btn-ghost btn-sm" data-act="link" title="Copy a link that lets a phone post scores for this player">Phone link</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-act="link" title="Copy a link that lets a phone post scores for this player">Phone Link</button>
               <button type="button" class="btn btn-danger btn-sm" data-act="remove">Remove</button>
             </div>
           </li>`;
@@ -2134,7 +2135,7 @@
       </div>
       <div class="grid-foot">
         <span class="muted" id="grid-status">No unsaved changes.</span>
-        <button type="button" class="btn btn-gold" id="grid-save" disabled>Save scores</button>
+        <button type="button" class="btn btn-gold" id="grid-save" disabled>Save Scores</button>
       </div>` : `<p class="muted">Add players to edit their scores.</p>`}`;
 
     el.querySelectorAll("button[data-nine]").forEach((btn) => btn.addEventListener("click", () => {
@@ -2236,7 +2237,7 @@
         </div>
         <div class="grid-foot">
           <span class="muted" id="nine-totals"></span>
-          <button class="btn btn-gold" type="submit">Save course</button>
+          <button class="btn btn-gold" type="submit">Save Course</button>
         </div>
       </form>`;
     const form = $("#course-form", el);
@@ -2293,11 +2294,11 @@
       <h3 class="section-title">Start over</h3>
       <div class="danger-row">
         <div><b>Clear all scores</b><p class="muted">Keeps players and course. Use between rounds.</p></div>
-        <button type="button" class="btn btn-danger" id="reset-scores">Clear scores</button>
+        <button type="button" class="btn btn-danger" id="reset-scores">Clear Scores</button>
       </div>
       <div class="danger-row">
         <div><b>Reset tournament</b><p class="muted">Removes every player, score and setting.</p></div>
-        <button type="button" class="btn btn-danger" id="reset-all">Reset everything</button>
+        <button type="button" class="btn btn-danger" id="reset-all">Reset Everything</button>
       </div>`;
     $("#reset-scores", el).addEventListener("click", async () => {
       if (!confirm("Clear every score for every player?")) return;
@@ -2399,7 +2400,7 @@
         <section class="tv-lower">
           <div class="tv-panel tv-paper">
             ${panel === "race" ? `
-              <header class="tv-panel-head"><h2>The race</h2><span>${multi ? `Round ${view.round + 1} · ` : ""}running score by hole${rc.changes.length ? ` · ${rc.changes.length} lead change${rc.changes.length > 1 ? "s" : ""}` : ""}</span><b class="tv-race-hole" id="tv-race-hole"></b></header>
+              <header class="tv-panel-head"><h2>The Race</h2><span>${multi ? `Round ${view.round + 1} · ` : ""}running score by hole${rc.changes.length ? ` · ${rc.changes.length} lead change${rc.changes.length > 1 ? "s" : ""}` : ""}</span><b class="tv-race-hole" id="tv-race-hole"></b></header>
               <div class="tv-chart" id="tv-chart"></div>`
             : panel === "skins" ? `
               <header class="tv-panel-head"><h2>Skins</h2><span>${multi ? `Round ${view.round + 1} · ` : ""}${TIE_LABELS[sk.ties].toLowerCase()}${sk.carry ? ` · ${sk.carry} carrying` : ""}</span></header>
@@ -2415,7 +2416,7 @@
             ${renderFeed(state, 12) || `<section class="ticker"><header class="ticker-head"><h3>Latest from the course</h3></header><p class="sk-empty">Scores appear here as they're posted.</p></section>`}
           </div>
         </section>
-        <footer class="tv-foot"><span>${panels.length > 1 ? `Next: ${panel === "race" ? "skins" : "the race"}` : ""}</span><a href="#/board">Exit TV mode</a></footer>
+        <footer class="tv-foot"><span>${panels.length > 1 ? `Next: ${panel === "race" ? "skins" : "the race"}` : ""}</span><a class="pill-link" href="#/board"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>Exit TV mode</a></footer>
       </div>`;
     drawQr($("#tv-qr", el), siteUrl());
     const box = $("#tv-chart", el);

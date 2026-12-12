@@ -36,6 +36,7 @@
     mode: store.get("lb.mode", "gross"),
     sort: store.get("lb.sort", { key: "topar", dir: 1 }), // each viewer's own leaderboard sort
     recapRound: null,
+    skinsRound: null, // round shown on Skins (null = the one in play)
     recapFocus: null, // a team spotlighted on the recap chart (tap its pill again to clear) // which round the Recap page shows (null = the latest one finished)
     viewRound: null, // multi-day: which round the board shows hole by hole (null = the latest being played)
     expanded: new Set(),
@@ -325,7 +326,11 @@
     S.view = view;
     document.body.classList.toggle("is-tv", view === "tv");
     document.querySelectorAll(".view").forEach((el) => { el.hidden = el.id !== `view-${view}`; });
-    document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("active", a.dataset.view === view));
+    document.querySelectorAll(".masthead [data-view]").forEach((a) => {
+      const on = a.dataset.view === view || (view === "join" && a.dataset.view === "play" && !S.devicePlayers.length);
+      a.classList.toggle("active", on);
+      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
     if (changed) window.scrollTo(0, 0);
     if (S.state) renderChrome();
     renderView(true);
@@ -351,9 +356,13 @@
     $("#tournament-name").textContent = t.name;
     $("#tournament-subtitle").textContent = t.subtitle || "Live Tournament Scoring";
     document.title = `${t.name} · Leaderboard`;
-    const joinTab = $('.tabs a[data-view="join"]');
-    joinTab.textContent = S.devicePlayers.length ? "Add" : "Join";
-    joinTab.hidden = S.devicePlayers.length >= MAX_PER_PHONE;
+    const joinBtn = $('.hdr-join');
+    $('.hdr-join-label').textContent = S.devicePlayers.length ? "Add player" : "Join";
+    joinBtn.setAttribute("aria-label", S.devicePlayers.length ? "Add a player" : "Join");
+    // The header button adds players; with nobody on this phone the My Round tab already says Join.
+    joinBtn.hidden = !S.devicePlayers.length || S.devicePlayers.length >= MAX_PER_PHONE;
+    // With nobody on this phone yet, My Round opens the join form, so say so.
+    $('.tab-play').textContent = S.devicePlayers.length ? "My Round" : "Join";
     $('.tabs a[data-view="skins"]').hidden = !t.skins;
     $('.tabs a[data-view="recap"]').hidden = !recapRounds(S.state).length;
     if (S.view === "skins" && !t.skins) location.hash = "#/board";
@@ -616,11 +625,13 @@
     return `
       <tr class="row${open ? " open" : ""}${S.flash.has(p.id) ? " flash" : ""}${r.thru === holeCount() ? " finished" : ""}" data-id="${p.id}" tabindex="0" aria-expanded="${open}">
         <td class="c-pos">${esc(pos)}${bySkins ? "" : moveHtml}</td>
-        <td class="c-player">
-          <span class="pname-line">${p.isTeam ? teamDot(p.id) : ""}<span class="pname">${esc(p.name)}</span>${mine ? '<span class="you">You</span>' : ""}</span>
-          ${hcp(p) != null ? `<span class="hcp">${p.handicap}</span>` : ""}
-          ${p.isTeam ? `<span class="members">${p.members.map((m) => esc(m.name)).join(", ") || "No players yet"}</span>` : ""}
-        </td>
+        <td class="c-player"><div class="unit">
+          ${p.isTeam ? crest(p.id) : ""}
+          <div class="unit-txt">
+            <span class="pname-line"><span class="pname">${esc(p.name)}</span>${mine ? '<span class="you">You</span>' : ""}${hcp(p) != null ? `<span class="hcp">${p.handicap}</span>` : ""}</span>
+            ${p.isTeam ? `<span class="members">${p.members.map((m) => esc(m.name)).join(", ") || "No players yet"}</span>` : ""}
+          </div>
+        </div></td>
         <td class="c-topar"><span class="${toParClass(r.toPar, r.thru > 0)}">${fmtToPar(r.toPar, r.thru > 0)}</span></td>
         ${multi ? `<td class="c-today"><span class="${toParClass(todayToPar(r, mode), r.thru > 0)}">${fmtToPar(todayToPar(r, mode), r.thru > 0)}</span></td>` : ""}
         <td class="c-thru">${thruLabel(r)}</td>
@@ -705,48 +716,54 @@
     const leaderText = !started.length
       ? "Waiting to tee off"
       : leaders.length > 1 ? `${leaders.length}-way tie` : esc(leaders[0].p.name);
+    const leadCrest = started.length && leaders.length === 1 && leaders[0].p.isTeam ? crest(leaders[0].p.id) : "";
+    const toGo = rows.length - started.length;
     return `
-      <div class="highlights">
-        <div class="hl hl-leader">
-          <span class="hl-label">Leader</span>
-          <span class="hl-value">${leaderText}</span>
-          ${started.length ? `<span class="hl-big ${toParClass(leaders[0].toPar)}">${fmtToPar(leaders[0].toPar)}</span>` : ""}
+      <div class="ribbon ribbon-board">
+        <div class="rb rb-lead">
+          <span class="rb-label">Leader</span>
+          <span class="rb-lead-name">${leadCrest}<span>${leaderText}</span></span>
+          ${started.length ? `<span class="rb-big ${toParClass(leaders[0].toPar)}">${fmtToPar(leaders[0].toPar)}</span>` : ""}
         </div>
-        <div class="hl">
-          <span class="hl-label">On course</span>
-          <span class="hl-num">${started.length - finished}</span>
-          <span class="hl-foot">${finished} finished<span class="tab-long"> · ${rows.length - started.length} yet to start</span><span class="tab-short">, ${rows.length - started.length} to start</span></span>
+        <div class="rb">
+          <span class="rb-label">On course</span>
+          <span class="rb-num">${started.length - finished}</span>
+          <span class="rb-foot">${finished} in${toGo ? ` · ${toGo} to go` : ""}</span>
         </div>
-        <div class="hl">
-          <span class="hl-label">Birdies</span>
-          <span class="hl-num tp-under">${birdies}</span>
-          <span class="hl-foot">${eagles ? `plus ${eagles} eagle${eagles > 1 ? "s" : ""}` : "across the field"}</span>
+        <div class="rb">
+          <span class="rb-label">Birdies</span>
+          <span class="rb-num tp-under">${birdies}</span>
+          <span class="rb-foot">${eagles ? `+${eagles} eagle${eagles > 1 ? "s" : ""}` : "field total"}</span>
         </div>
-        <div class="hl">
-          <span class="hl-label"><span class="tab-long">Toughest hole</span><span class="tab-short">Toughest</span></span>
-          <span class="hl-num">${toughest ? toughest.hole : "–"}</span>
-          <span class="hl-foot">${toughest ? `plays ${toughest.avg >= 0 ? "+" : ""}${toughest.avg.toFixed(2)}<span class="tab-long"> to par</span>` : "no scores yet"}</span>
+        <div class="rb">
+          <span class="rb-label"><span class="lg-only">Toughest hole</span><span class="sm-only">Toughest</span></span>
+          <span class="rb-num">${toughest ? toughest.hole : "–"}</span>
+          <span class="rb-foot">${toughest ? `${toughest.avg >= 0 ? "+" : ""}${toughest.avg.toFixed(2)} avg` : "no scores yet"}</span>
         </div>
       </div>`;
   }
 
-  function renderFeed(state) {
+  // Course ticker: one panel, hairline rows, a traditional score mark per shot.
+  function tickerRow(e) {
+    const d = e.score - e.par;
+    const cls = e.score === 1 || d <= -2 ? "ev-great" : d === -1 ? "ev-good" : d >= 2 ? "ev-bad" : "";
+    const verb = d === -1 ? "birdied" : d === 0 ? "parred" : `made ${resultName(e.score, e.par).toLowerCase()} on`;
+    const hole = roundCount() > 1 && e.hole < holeCount() ? `${holeNo(e.hole)} <span class="ev-rd">R${roundOf(e.hole) + 1}</span>` : e.hole + 1;
+    return `<li class="${cls}">
+      <span class="tk-mark"><span class="sc ${scoreClass(e.score, e.par)}">${e.score}</span></span>
+      ${crest(e.playerId, "sm")}
+      <span class="ev-text"><b>${esc(e.name)}</b> ${verb} <span class="nowrap">No. ${hole}</span></span>
+      <time data-ts="${e.ts}">${timeAgo(e.ts)}</time>
+    </li>`;
+  }
+
+  function renderFeed(state, n = 8) {
     if (!state.events.length) return "";
     return `
-      <div class="feed">
-        <h3 class="feed-title">Latest from the course</h3>
-        <ol>
-          ${state.events.slice(0, 8).map((e) => {
-            const d = e.score - e.par;
-            const cls = e.score === 1 || d <= -2 ? "ev-great" : d === -1 ? "ev-good" : d >= 2 ? "ev-bad" : "";
-            return `<li class="${cls}">
-              <span class="feed-mark"><span class="sc ${scoreClass(e.score, e.par)}">${e.score}</span></span>
-              <span class="ev-text"><b>${esc(e.name)}</b> ${d === -1 ? "birdied" : d <= -2 || e.score === 1 ? `made ${resultName(e.score, e.par).toLowerCase()} on` : d === 0 ? "parred" : `made ${resultName(e.score, e.par).toLowerCase()} on`} <span class="nowrap">No. ${roundCount() > 1 && e.hole < holeCount() ? `${holeNo(e.hole)} (R${roundOf(e.hole) + 1})` : e.hole + 1}</span></span>
-              <time data-ts="${e.ts}">${timeAgo(e.ts)}</time>
-            </li>`;
-          }).join("")}
-        </ol>
-      </div>`;
+      <section class="ticker" aria-label="Latest from the course">
+        <header class="ticker-head"><h3>Latest from the course</h3><span class="ticker-live"><i></i>Live</span></header>
+        <ol>${state.events.slice(0, n).map(tickerRow).join("")}</ol>
+      </section>`;
   }
 
   function renderLegend() {
@@ -838,14 +855,24 @@
         : `Ties: every ${teamFormat() ? "team" : "player"} tied for the low score gets a whole skin.`} A hole is settled once every ${teamFormat() ? "team" : "player"} playing has posted it.`;
   }
 
-  // Show each played hole, the next unplayed one (with what it's worth), then one line for the rest.
-  function skinsHoleRows(sk, holeRow) {
-    const firstOpen = sk.holes.findIndex((h) => h.status === "open");
-    const restOpen = firstOpen >= 0 && sk.holes.slice(firstOpen + 1).every((h) => h.status === "open");
-    if (!restOpen || firstOpen === sk.holes.length - 1) return sk.holes.map(holeRow).join("");
-    const rest = sk.holes.length - firstOpen - 1;
-    return sk.holes.slice(0, firstOpen + 1).map(holeRow).join("")
-      + `<li class="sk-open sk-rest"><span class="sk-text muted-inline">Holes ${holeLabel(firstOpen + 1)} to ${holeLabel(sk.holes.length - 1)} not played yet</span></li>`;
+  // Skins matrix: every hole of one round at a glance (winner's crest and value, carries, live holes).
+  function skinsMatrix(sk, rd) {
+    const t = S.state.tournament, len = roundLen();
+    const holes = sk.holes.slice(rd * len, (rd + 1) * len);
+    const cell = (h) => {
+      let body = "", cls = h.status;
+      switch (h.status) {
+        case "won": body = `${crest(h.leaders[0].id, "xs")}<b class="skc-v">+${h.value}</b>`; if (h.value > 1) cls += " big"; break;
+        case "split": body = `<span class="skc-crests">${h.leaders.slice(0, 3).map((p) => crest(p.id, "xs")).join("")}</span><b class="skc-v">+${fmtSkins(h.each)}</b>`; break;
+        case "carry": body = `<span class="skc-carry" title="Tied, carries over">→</span><small class="skc-n">${h.value}</small>`; break;
+        case "live": body = `<span class="skc-live">Live</span>${h.worth > 1 ? `<small class="skc-n">×${h.worth}</small>` : ""}`; break;
+        case "waiting": body = `<span class="skc-wait">···</span>`; break;
+        default: body = h.worth > 1 ? `<small class="skc-n worth">×${h.worth}</small>` : `<span class="skc-dash"></span>`;
+      }
+      return `<div class="skc skc-${cls}" title="Hole ${holeLabel(h.i)}"><span class="skc-h">${holeNo(h.i)}</span><span class="skc-p">Par ${t.pars[h.i]}</span><span class="skc-body">${body}</span></div>`;
+    };
+    return Array.from({ length: len / 9 }, (_, k) => holes.slice(k * 9, k * 9 + 9))
+      .map((n, k) => `<div class="sk-nine"><span class="sk-nine-label">${NINE_LABELS[k]}</span><div class="sk-row">${n.map(cell).join("")}</div></div>`).join("");
   }
 
   function renderSkins() {
@@ -863,37 +890,48 @@
     }
     const mine = new Set(S.devicePlayers.map((d) => d.id));
     const isMine = (u) => mine.has(u.id) || (u.members || []).some((m) => mine.has(m.id));
-    const holeRow = (h) => {
-      const par = t.pars[h.i];
-      let text, badge;
+    const multi = roundCount() > 1, len = roundLen();
+    // Round shown: the one in play (first hole not yet settled), unless the viewer picked one.
+    const inPlay = sk.holes.findIndex((h) => h.status !== "won" && h.status !== "carry" && h.status !== "split");
+    const rd = Math.min(S.skinsRound ?? (inPlay < 0 ? roundCount() - 1 : roundOf(inPlay)), roundCount() - 1);
+    const holes = sk.holes.slice(rd * len, (rd + 1) * len);
+    const settled = sk.holes.filter((h) => ["won", "carry", "split"].includes(h.status)).length;
+    const next = sk.holes.find((h) => h.status === "live" || h.status === "open");
+    const names = (ls) => ls.map((p) => `<b>${esc(p.name)}</b>`).join(", ");
+
+    // The ledger: one line per hole that has been played (plus the next one if a pot rides on it).
+    const ledgerRow = (h) => {
+      let text, badge, cls = h.status;
       switch (h.status) {
         case "won":
-          text = `${nameList(h.leaders)} wins with ${h.low}${h.value > 1 ? ` <span class="muted-inline">(${h.value - 1} carried in)</span>` : ""}`;
+          text = `${crest(h.leaders[0].id, "sm")}<span>${names(h.leaders)} wins with ${h.low}${h.value > 1 ? ` <span class="muted-inline">· ${h.value - 1} carried in</span>` : ""}</span>`;
           badge = `<span class="sk-badge won">+${h.value}</span>`;
+          if (h.value > 1) cls += " big";
           break;
         case "carry":
-          text = `Tied at ${h.low}: ${nameList(h.leaders)}. Carries over.`;
+          text = `<span>Tied at ${h.low}: ${names(h.leaders)}</span>`;
           badge = `<span class="sk-badge carry">${h.value} →</span>`;
           break;
         case "split":
-          text = h.each < 1 ? `Tied at ${h.low}: ${nameList(h.leaders)} split the skin.` : `Tied at ${h.low}: ${nameList(h.leaders)} each get a skin.`;
-          badge = `<span class="sk-badge won">+${fmtSkins(h.each)} each</span>`;
+          text = `<span>Tied at ${h.low}: ${names(h.leaders)} ${h.each < 1 ? "split it" : "each get one"}</span>`;
+          badge = `<span class="sk-badge won">+${fmtSkins(h.each)} ea</span>`;
           break;
         case "live":
-          text = `${h.leaders.length > 1 ? `Tied at ${h.low} so far: ${nameList(h.leaders)}` : `${nameList(h.leaders)} leads with ${h.low}`} <span class="muted-inline">· ${h.posted} of ${h.of} posted</span>`;
+          text = `<span>${h.leaders.length > 1 ? `Tied at ${h.low} so far` : `${names(h.leaders)} leads with ${h.low}`} <span class="muted-inline">· ${h.posted}/${h.of} posted</span></span>`;
           badge = `<span class="sk-badge live">Live${h.worth > 1 ? ` · ${h.worth}` : ""}</span>`;
           break;
         case "waiting":
-          text = `${h.leaders.length > 1 ? `Tied at ${h.low}: ${nameList(h.leaders)}` : `${nameList(h.leaders)} had the low score (${h.low})`} <span class="muted-inline">· settles after earlier holes</span>`;
+          text = `<span>${h.leaders.length > 1 ? `Tied at ${h.low}` : `${names(h.leaders)} low with ${h.low}`} <span class="muted-inline">· settles after earlier holes</span></span>`;
           badge = `<span class="sk-badge">Waiting</span>`;
           break;
         default:
-          text = `<span class="muted-inline">Not played yet</span>`;
-          badge = h.worth > 1 ? `<span class="sk-badge carry">Worth ${h.worth}</span>` : "";
+          text = `<span class="muted-inline">Up next</span>`;
+          badge = `<span class="sk-badge carry">Worth ${h.worth}</span>`;
       }
-      const roundHead = roundCount() > 1 && h.i % roundLen() === 0 ? `<li class="sk-round">Round ${roundOf(h.i) + 1}</li>` : "";
-      return `${roundHead}<li class="sk-${h.status}"><span class="sk-hole"><b>${holeNo(h.i)}</b><small>${roundCount() > 1 ? `R${roundOf(h.i) + 1} · ` : ""}Par ${par}</small></span><span class="sk-text">${text}</span>${badge}</li>`;
+      return `<li class="sk-${cls}"><span class="sk-no"><b>${holeNo(h.i)}</b><small>P${t.pars[h.i]}</small></span><span class="sk-text">${text}</span>${badge}</li>`;
     };
+    const played = holes.filter((h) => h.status !== "open" || h.worth > 1);
+
     el.innerHTML = `
       <div class="skins">
         <div class="board-card">
@@ -902,6 +940,7 @@
               <h2 class="board-title">Skins</h2>
               <p class="board-meta">${TIE_LABELS[sk.ties]}${sk.net ? " · Net scores" : ""}${t.locked ? ' · <span class="pill-locked">Final</span>' : ""}</p>
             </div>
+            ${multi ? `<div class="seg" role="group" aria-label="Round">${Array.from({ length: roundCount() }, (_, k) => `<button type="button" data-skins-round="${k}" aria-pressed="${k === rd}">R${k + 1}</button>`).join("")}</div>` : ""}
           </div>
           <table class="lb sk-table">
             <thead><tr><th class="c-pos" scope="col">Pos</th><th class="c-player" scope="col">${teamFormat() ? "Team" : "Player"}</th><th class="c-tot" scope="col">Skins</th></tr></thead>
@@ -909,17 +948,30 @@
               ${sk.standings.map((r) => `
                 <tr class="${r.skins ? "" : "sk-zero"}">
                   <td class="c-pos">${r.skins ? esc(r.pos) : "–"}</td>
-                  <td class="c-player">${teamFormat() ? teamDot(r.p.id) : ""}<span class="pname">${esc(r.p.name)}</span>${isMine(r.p) ? '<span class="you">You</span>' : ""}</td>
+                  <td class="c-player"><div class="unit">${crest(r.p.id)}<span class="pname">${esc(r.p.name)}</span>${isMine(r.p) ? '<span class="you">You</span>' : ""}</div></td>
                   <td class="c-tot">${fmtSkins(r.skins)}</td>
                 </tr>`).join("")}
             </tbody>
           </table>
-          ${sk.carry ? `<p class="board-hint"><b>${sk.carry} skin${sk.carry > 1 ? "s" : ""}</b> ${t.locked ? "left unclaimed: the last settled hole was tied." : "carrying over to the next hole."}</p>` : ""}
+          <div class="sk-pot">
+            <div><span class="sk-pot-label">${sk.carryMode ? "Carryover pot" : "Ties"}</span><b class="${sk.carry ? "hot" : ""}">${sk.carryMode ? (sk.carry ? `${sk.carry} skin${sk.carry > 1 ? "s" : ""}` : "Empty") : sk.ties === "split" ? "Split" : "Skin each"}</b></div>
+            <div><span class="sk-pot-label">Settled</span><b>${settled}<small>/${sk.holes.length}</small></b></div>
+            <div><span class="sk-pot-label">${t.locked ? "Status" : "Next skin"}</span><b>${t.locked ? "Final" : next ? `${holeLabel(next.i)}${next.worth > 1 ? ` <small>×${next.worth}</small>` : ""}` : "Done"}</b></div>
+          </div>
         </div>
+
+        <section class="sk-matrix" aria-label="Skins by hole, round ${rd + 1}">
+          <header class="sk-matrix-head"><h3>${multi ? `Round ${rd + 1}` : "Hole by hole"}</h3><span class="sk-key"><i class="k-won"></i>Won <i class="k-carry"></i>Carry <i class="k-live"></i>Live</span></header>
+          ${skinsMatrix(sk, rd)}
+        </section>
+
+        <section class="ticker sk-ledger" aria-label="Skins ledger">
+          <header class="ticker-head"><h3>Ledger${multi ? ` · Round ${rd + 1}` : ""}</h3><span class="ticker-live">${played.filter((h) => h.status === "won" || h.status === "split").length} won</span></header>
+          ${played.length ? `<ol>${played.map(ledgerRow).join("")}</ol>` : `<p class="sk-empty">No holes played${multi ? " this round" : ""} yet.</p>`}
+        </section>
         <p class="muted sk-rules">${skinsRules(sk)}</p>
-        <h3 class="feed-title">Hole by hole</h3>
-        <ol class="sk-holes">${skinsHoleRows(sk, holeRow)}</ol>
       </div>`;
+    el.querySelectorAll("[data-skins-round]").forEach((b) => b.addEventListener("click", () => { S.skinsRound = +b.dataset.skinsRound; renderSkins(); }));
   }
 
   // ----- Round recap -----
@@ -929,7 +981,33 @@
   const TEAM_SLOTS = 8;
   const teamSlot = (state, id) => Math.max(0, boardUnits(state).findIndex((u) => u.id === id)) % TEAM_SLOTS;
   const teamVar = (slot, kind = "") => `var(--team-${slot + 1}${kind})`;
-  const teamDot = (id) => `<i class="team-dot" style="background:${teamVar(teamSlot(S.state, id))}"></i>`;
+  // Team crests: a shield in the team's color with a two-letter monogram (EA, BB, SA...). Monograms
+  // are unique across the field: initials for two-word names, else the first two letters, with
+  // fallbacks when two teams would share one.
+  const monoOf = (name) => {
+    const w = String(name).trim().split(/\s+/).filter(Boolean);
+    return (w.length > 1 ? w[0][0] + w[1][0] : (w[0] || "?").slice(0, 2)).toUpperCase();
+  };
+  function monograms(state) {
+    const units = boardUnits(state), used = new Set(), out = new Map();
+    units.forEach((u, k) => {
+      const n = String(u.name).trim().toUpperCase().replace(/[^A-Z0-9]/g, "") || "X";
+      const tries = [monoOf(u.name), n[0] + (n[n.length - 1] || ""), n.slice(0, 1) + n.slice(2, 3), n[0] + String(k + 1)];
+      const m = tries.find((x) => x.length === 2 && !used.has(x)) || tries[0];
+      used.add(m); out.set(u.id, m);
+    });
+    return out;
+  }
+  // id may be a board unit (team, or player in individual play) or a player on a team.
+  function crest(id, size = "") {
+    const units = boardUnits(S.state);
+    let u = units.find((x) => x.id === id);
+    if (!u) { const pl = S.state.players.find((x) => x.id === id); u = pl?.teamId && units.find((x) => x.id === pl.teamId); }
+    if (!u) return "";
+    const slot = teamSlot(S.state, u.id);
+    return `<span class="crest${size ? ` crest-${size}` : ""}" style="--c:${teamVar(slot)};--on:${teamVar(slot, "-on")}" aria-hidden="true">${monograms(S.state).get(u.id)}</span>`;
+  }
+  const teamDot = (id) => crest(id, "sm");
 
   // Rounds someone has finished (or every round once the board is final): those get a recap.
   function recapRounds(state) {
@@ -1025,16 +1103,15 @@
   }
 
   // The race: each team's running score hole by hole, better scores at the top.
-  function raceChart(rc, width) {
-    const W = Math.max(300, Math.round(width)), narrow = W < 520, H = narrow ? 290 : 340;
+  function raceChart(rc, width, height) {
+    const W = Math.max(300, Math.round(width)), narrow = W < 520, H = height ? Math.max(200, Math.round(height)) : narrow ? 290 : 340;
     // Phones: the legend pills above carry full names, so finish badges shrink to a monogram + score
     // (score only if two monograms would collide) and never truncate against the card edge.
-    const mono = (n) => { const w = n.trim().split(/\s+/); return (w.length > 1 ? w[0][0] + w[1][0] : n.trim().slice(0, 2)).toUpperCase(); };
-    const monos = rc.series.map((s) => mono(s.u.name));
-    const useMono = narrow && new Set(monos).size === monos.length;
-    const badgeName = (s) => (!narrow ? (s.u.name.length > 10 ? s.u.name.slice(0, 9) + "…" : s.u.name) : useMono ? mono(s.u.name) : "");
-    const pillW = (s) => { const n = badgeName(s); return Math.round(((n ? n.length + 1 : 0) + fmtToPar(s.end.v).length) * (narrow ? 7 : 7.2) + (narrow ? 18 : 24)); };
-    const m = { l: 34, r: Math.min(narrow ? 92 : 128, Math.max(...rc.series.map(pillW), narrow ? 36 : 60) + (narrow ? 22 : 14)), t: 26, b: 34 };
+    // Wider screens get full names (up to 22 characters) with room reserved on the right for them.
+    const monos = monograms(S.state);
+    const badgeName = (s) => (!narrow ? (s.u.name.length > 22 ? s.u.name.slice(0, 21) + "…" : s.u.name) : monos.get(s.u.id) || "");
+    const pillW = (s) => { const n = badgeName(s); return Math.round(((n ? n.length + 1 : 0) + fmtToPar(s.end.v).length) * (narrow ? 7 : 7.4) + (narrow ? 18 : 26)); };
+    const m = { l: 34, r: Math.min(narrow ? 92 : Math.round(W * 0.3), Math.max(...rc.series.map(pillW), narrow ? 36 : 60) + (narrow ? 22 : 18)), t: 26, b: 34 };
     const pw = W - m.l - m.r, ph = H - m.t - m.b;
     const vs = rc.series.flatMap((s) => s.pts.map((p) => p.v));
     let lo = Math.min(0, ...vs), hi = Math.max(0, ...vs);
@@ -1148,11 +1225,11 @@
           <h2>${headline}</h2>
           <p>${rc.low ? `Low round: <b>${esc(rc.low.u.name)}</b> ${rc.low.gross} (${fmtToPar(rc.low.toPar)}).` : ""} ${rc.finished < rc.total ? `${rc.finished} of ${rc.total} ${unit}s have finished this round.` : ""}</p>
         </div>
-        <div class="highlights recap-tiles">
-          <div class="hl"><span class="hl-label">Birdies</span><span class="hl-num">${rc.field.birdies}</span><span class="hl-foot">across the field</span></div>
-          <div class="hl"><span class="hl-label">Eagles or better</span><span class="hl-num">${rc.field.eagles}</span><span class="hl-foot">${rc.shots.length ? "see shots of the round" : "none this round"}</span></div>
-          <div class="hl"><span class="hl-label">Bogeys or worse</span><span class="hl-num">${rc.field.bogeys}</span><span class="hl-foot">across the field</span></div>
-          <div class="hl"><span class="hl-label">Lead changes</span><span class="hl-num">${rc.changes.length}</span><span class="hl-foot">${rc.changes.length ? `last on hole ${rc.changes[rc.changes.length - 1].h}` : "wire to wire"}</span></div>
+        <div class="ribbon ribbon-4">
+          <div class="rb"><span class="rb-label">Birdies</span><span class="rb-num tp-under">${rc.field.birdies}</span><span class="rb-foot">field total</span></div>
+          <div class="rb"><span class="rb-label"><span class="lg-only">Eagles or better</span><span class="sm-only">Eagles+</span></span><span class="rb-num">${rc.field.eagles}</span><span class="rb-foot">${rc.shots.length ? "see below" : "none"}</span></div>
+          <div class="rb"><span class="rb-label"><span class="lg-only">Bogeys or worse</span><span class="sm-only">Bogeys+</span></span><span class="rb-num">${rc.field.bogeys}</span><span class="rb-foot">field total</span></div>
+          <div class="rb"><span class="rb-label"><span class="lg-only">Lead changes</span><span class="sm-only">Lead chg</span></span><span class="rb-num">${rc.changes.length}</span><span class="rb-foot">${rc.changes.length ? `last: hole ${rc.changes[rc.changes.length - 1].h}` : "wire to wire"}</span></div>
         </div>
         <div class="board-card recap-chart-card">
           <div class="board-bar"><div><h2 class="board-title">The race</h2><p class="board-meta">Running score after each hole${multi && rc.rd ? ", carrying earlier rounds" : ""}. Rings mark lead changes. Tap the chart for the standings at any hole.</p></div></div>
@@ -1162,7 +1239,7 @@
             <thead><tr><th class="c-pos" scope="col">Pos</th><th class="c-player" scope="col">${unit === "team" ? "Team" : "Player"}</th><th scope="col">Round</th><th scope="col">Birdies+</th><th scope="col">Pars</th><th scope="col">Bogeys+</th><th class="c-tot" scope="col">${multi ? "Overall" : "To Par"}</th></tr></thead>
             <tbody>${rc.standings.map((c, i) => `<tr>
               <td class="c-pos">${rc.standings.findIndex((o) => o.after === c.after) + 1}</td>
-              <td class="c-player"><i class="team-dot" style="background:${c.color}"></i><span class="pname">${esc(c.u.name)}</span></td>
+              <td class="c-player"><div class="unit">${crest(c.u.id)}<span class="pname">${esc(c.u.name)}</span></div></td>
               <td>${c.gross} <span class="${toParClass(c.toPar)}">(${fmtToPar(c.toPar)})</span>${c.played < rc.len ? ` <span class="muted-inline">thru ${c.played}</span>` : ""}</td>
               <td>${c.birdies + c.eagles}</td><td>${c.pars}</td><td>${c.bogeys + c.worse}</td>
               <td class="c-tot"><span class="${toParClass(c.after)}">${fmtToPar(c.after)}</span></td></tr>`).join("")}</tbody>
@@ -1174,7 +1251,7 @@
         </div>
         ${rc.shots.length ? `<section class="rc-card rc-shots"><h3 class="rc-card-title">Shots of the round</h3><ol class="rc-stat">${rc.shots.map((sh) => `<li>
           <span class="rc-med"><b>${sh.j + 1}</b><small>Par ${sh.par}</small></span>
-          <span class="rc-shot-text">${teamFormat() ? teamDot(sh.u.id) : ""}<b>${esc(sh.u.name)}</b> made ${resultName(sh.x, sh.par).toLowerCase()}</span>
+          <span class="rc-shot-text">${crest(sh.u.id, "sm")}<b>${esc(sh.u.name)}</b> made ${resultName(sh.x, sh.par).toLowerCase()}</span>
           <span class="feed-mark"><span class="sc ${scoreClass(sh.x, sh.par)}">${sh.x}</span></span>
         </li>`).join("")}</ol></section>` : ""}
       </div>`;
@@ -2060,70 +2137,112 @@
   }
 
   // ----- Clubhouse TV -----
+  // A 16:9 broadcast screen with no scrolling: a masthead with live counters and the join QR, the
+  // leaderboard sized to its rows, and below it the race chart (alternating with the skins matrix)
+  // beside the course ticker. Every 12 seconds the lower-left panel (and long boards) rotate.
   function renderTv() {
     const el = $("#view-tv");
     const state = S.state;
     const t = state.tournament;
     const mode = effectiveMode();
     const rows = computeBoard(state, mode);
-    const tvView = holeView(rows); // multi-day: the TV shows the round being played now
-    const perPage = Math.max(4, Math.floor((window.innerHeight - 260) / 64));
+    const view = holeView(rows); // multi-day: the round being played now
+    const multi = roundCount() > 1;
+    const perPage = Math.max(3, Math.floor((window.innerHeight * 0.44 - 52) / 60));
     const boardPages = Math.max(1, Math.ceil(rows.length / perPage));
+    const pageRows = rows.slice((S.tvPage % boardPages) * perPage, ((S.tvPage % boardPages) + 1) * perPage);
     const sk = t.skins ? computeSkins(state) : null;
-    const pages = boardPages + (sk && sk.field.length >= 2 ? 1 : 0);
-    S.tvPage %= pages;
-    const pageRows = rows.slice(S.tvPage * perPage, (S.tvPage + 1) * perPage);
-    const skinsPage = S.tvPage === boardPages;
+    const rc = rows.some((r) => r.thru) ? computeRecap(state, view.round) : null;
+    const panels = [rc && rc.series.length ? "race" : null, sk && sk.field.length >= 2 ? "skins" : null].filter(Boolean);
+    const panel = panels.length ? panels[S.tvPage % panels.length] : null;
 
+    // Field counters for the masthead.
+    let birdies = 0, eagles = 0;
+    (fmt() === "scramble" ? rows.map((r) => r.p) : state.players).forEach((p) => p.scores.forEach((x, i) => {
+      if (x == null) return;
+      const d = x - t.pars[i];
+      if (d === -1) birdies++; else if (x === 1 || d <= -2) eagles++;
+    }));
+    const live = rows.filter((r) => r.thru && r.thru < holeCount()).length;
+    const status = t.locked ? "Final" : !rows.some((r) => r.thru) ? "Starting soon" : `${multi ? `Round ${view.round + 1} · ` : ""}${live ? `${live} on course` : "Round complete"}`;
+    const counter = (label, val, cls = "") => `<div class="tv-count"><span>${label}</span><b class="${cls}">${val}</b></div>`;
+
+    const nineHeads = (a) => `${holeHeads(a, a + 9)}`;
+    const nines = Array.from({ length: view.len / 9 }, (_, k) => view.start + 9 * k);
+    const shots = rc ? rc.shots : [];
     el.innerHTML = `
       <div class="tv">
-        <div class="tv-head">
-          <div>
+        <header class="tv-mast">
+          <div class="tv-title">
             <h1>${esc(t.name)}</h1>
-            <p>${esc(t.subtitle || "")}${mode === "net" ? " · Net scores" : ""}${t.locked ? " · Final" : ""}</p>
+            <p><span class="tv-status${t.locked ? "" : " is-live"}"><i></i>${status}</span>${t.subtitle ? `<span>${esc(t.subtitle)}</span>` : ""}${mode === "net" ? "<span>Net scores</span>" : ""}</p>
           </div>
-          <div class="tv-join">
-            <div class="qr" id="tv-qr"></div>
-            <span>Scan to follow<br>or post scores</span>
+          <div class="tv-counters">
+            ${counter("Birdies", birdies, "tp-under")}
+            ${counter("Eagles+", eagles)}
+            ${sk ? counter(sk.carryMode ? "Skins pot" : "Skins won", sk.carryMode ? (sk.carry || "–") : fmtSkins(sk.standings.reduce((n, r) => n + r.skins, 0)), sk.carry ? "hot" : "") : counter(teamFormat() ? "Teams" : "Players", rows.length)}
           </div>
-        </div>
-        <div class="tv-body">
-          ${skinsPage ? `
-          <table class="lb tv-lb sk-table">
-            <thead><tr><th class="c-pos">Pos</th><th class="c-player">Skins · ${TIE_LABELS[sk.ties].toLowerCase()}</th><th class="c-tot">Skins</th></tr></thead>
-            <tbody>
-              ${sk.standings.slice(0, perPage).map((r) => `
-                <tr><td class="c-pos">${r.skins ? esc(r.pos) : "–"}</td><td class="c-player"><span class="pname">${esc(r.p.name)}</span></td><td class="c-tot">${fmtSkins(r.skins)}</td></tr>`).join("")}
-            </tbody>
-          </table>
-          ${sk.carry ? `<p class="tv-empty">${sk.carry} skin${sk.carry > 1 ? "s" : ""} carrying over</p>` : ""}` : `
+          <div class="tv-join"><div class="qr" id="tv-qr"></div><span><b>Scan to post scores</b><br>or follow along live</span></div>
+        </header>
+
+        <section class="tv-stage">
+          ${rows.length ? `
           <table class="lb tv-lb">
             <thead>
-              <tr><th class="c-pos">Pos</th><th class="c-player">${teamFormat() ? "Team" : "Player"}</th><th class="c-topar">To Par</th>${roundCount() > 1 ? '<th class="c-today">Today</th>' : ""}<th class="c-thru">Thru</th>
-                ${holeHeads(tvView.start, tvView.start + tvView.len)}${roundCount() > 1 ? Array.from({ length: roundCount() }, (_, k) => `<th class="c-rd">R${k + 1}</th>`).join("") : ""}<th class="c-tot">${mode === "net" ? "Net" : "Tot"}</th></tr>
+              <tr><th class="c-pos">Pos</th><th class="c-player">${teamFormat() ? "Team" : "Player"}</th><th class="c-topar">To Par</th>${multi ? '<th class="c-today">Today</th>' : ""}<th class="c-thru">Thru</th>
+                ${nines.map((a, k) => `${nineHeads(a)}<th class="hc c-sub">${NINE_LABELS[k]}</th>`).join("")}
+                ${multi ? Array.from({ length: roundCount() }, (_, k) => `<th class="c-rd">R${k + 1}</th>`).join("") : ""}<th class="c-tot">${mode === "net" ? "Net" : "Tot"}</th></tr>
+              <tr class="tv-par"><td class="c-pos"></td><td class="c-player">Par</td><td class="c-topar"></td>${multi ? '<td class="c-today"></td>' : ""}<td class="c-thru"></td>
+                ${nines.map((a) => `${t.pars.slice(a, a + 9).map((p) => `<td class="hc">${p}</td>`).join("")}<td class="hc c-sub">${sum(t.pars.slice(a, a + 9))}</td>`).join("")}
+                ${multi ? Array.from({ length: roundCount() }, (_, k) => `<td class="c-rd">${sum(t.pars.slice(k * roundLen(), (k + 1) * roundLen()))}</td>`).join("") : ""}<td class="c-tot">${sum(t.pars)}</td></tr>
             </thead>
             <tbody>
               ${pageRows.map((r) => `
                 <tr class="row${S.flash.has(r.p.id) ? " flash" : ""}">
                   <td class="c-pos">${esc(r.pos)}</td>
-                  <td class="c-player"><span class="pname">${esc(r.p.name)}</span></td>
+                  <td class="c-player"><div class="unit">${r.p.isTeam ? crest(r.p.id, "lg") : ""}<span class="pname">${esc(r.p.name)}</span></div></td>
                   <td class="c-topar"><span class="${toParClass(r.toPar, r.thru > 0)}">${fmtToPar(r.toPar, r.thru > 0)}</span></td>
-                  ${roundCount() > 1 ? `<td class="c-today"><span class="${toParClass(todayToPar(r, mode), r.thru > 0)}">${fmtToPar(todayToPar(r, mode), r.thru > 0)}</span></td>` : ""}
+                  ${multi ? `<td class="c-today"><span class="${toParClass(todayToPar(r, mode), r.thru > 0)}">${fmtToPar(todayToPar(r, mode), r.thru > 0)}</span></td>` : ""}
                   <td class="c-thru">${thruLabel(r)}</td>
-                  ${r.p.scores.slice(tvView.start, tvView.start + tvView.len).map((s, j) => { const i = tvView.start + j; return `<td class="hc${i % 9 === 8 && j < tvView.len - 1 ? " nine" : ""}">${s == null ? "" : `<span class="sc ${scoreClass(s, t.pars[i])}">${s}</span>`}</td>`; }).join("")}
-                  ${roundCount() > 1 ? r.rounds.map((rd) => `<td class="c-rd${rd.done ? "" : " partial"}">${rd.played ? rd.gross : ""}</td>`).join("") : ""}
+                  ${nines.map((a) => `${r.p.scores.slice(a, a + 9).map((x, j) => `<td class="hc">${x == null ? "" : `<span class="sc ${scoreClass(x, t.pars[a + j])}">${x}</span>`}</td>`).join("")}<td class="hc c-sub">${r.p.scores.slice(a, a + 9).some((x) => x != null) ? sum(r.p.scores.slice(a, a + 9).filter((x) => x != null)) : ""}</td>`).join("")}
+                  ${multi ? r.rounds.map((rd) => `<td class="c-rd${rd.done ? "" : " partial"}">${rd.played ? rd.gross : ""}</td>`).join("") : ""}
                   <td class="c-tot">${r.thru ? r.total : ""}</td>
                 </tr>`).join("")}
             </tbody>
           </table>
-          ${!rows.length ? `<p class="tv-empty">Waiting for the field to tee off…</p>` : ""}`}
-        </div>
-        <div class="tv-foot">
-          ${pages > 1 ? `<span>${skinsPage ? "Skins" : `Leaderboard${boardPages > 1 ? ` ${S.tvPage + 1} of ${boardPages}` : ""}`}</span>` : "<span></span>"}
-          <a href="#/board">Exit TV mode</a>
-        </div>
+          ${boardPages > 1 ? `<p class="tv-pages">Page ${(S.tvPage % boardPages) + 1} of ${boardPages}</p>` : ""}` : `<p class="tv-empty">Waiting for the field to tee off…</p>`}
+        </section>
+
+        <section class="tv-lower">
+          <div class="tv-panel tv-paper">
+            ${panel === "race" ? `
+              <header class="tv-panel-head"><h2>The race</h2><span>${multi ? `Round ${view.round + 1} · ` : ""}running score by hole${rc.changes.length ? ` · ${rc.changes.length} lead change${rc.changes.length > 1 ? "s" : ""}` : ""}</span></header>
+              <div class="tv-chart" id="tv-chart"></div>`
+            : panel === "skins" ? `
+              <header class="tv-panel-head"><h2>Skins</h2><span>${multi ? `Round ${view.round + 1} · ` : ""}${TIE_LABELS[sk.ties].toLowerCase()}${sk.carry ? ` · ${sk.carry} carrying` : ""}</span></header>
+              <div class="tv-skins">${skinsMatrix(sk, view.round)}</div>
+              <div class="tv-skins-board">${sk.standings.map((r) => `<span>${crest(r.p.id, "sm")}<b>${fmtSkins(r.skins)}</b></span>`).join("")}</div>`
+            : `<p class="tv-empty">The race starts with the first score.</p>`}
+          </div>
+          <div class="tv-side">
+            ${shots.length ? `
+              <section class="ticker tv-shots"><header class="ticker-head"><h3>Shots of the round</h3></header>
+                <ol>${shots.slice(-3).reverse().map((sh) => `<li class="ev-great"><span class="tk-mark"><span class="sc ${scoreClass(sh.x, sh.par)}">${sh.x}</span></span>${crest(sh.u.id, "sm")}<span class="ev-text"><b>${esc(sh.u.name)}</b> ${resultName(sh.x, sh.par).toLowerCase()} on No. ${sh.j + 1}</span></li>`).join("")}</ol>
+              </section>` : ""}
+            ${renderFeed(state, 12) || `<section class="ticker"><header class="ticker-head"><h3>Latest from the course</h3></header><p class="sk-empty">Scores appear here as they're posted.</p></section>`}
+          </div>
+        </section>
+        <footer class="tv-foot"><span>${panels.length > 1 ? `Next: ${panel === "race" ? "skins" : "the race"}` : ""}</span><a href="#/board">Exit TV mode</a></footer>
       </div>`;
     drawQr($("#tv-qr", el), siteUrl());
+    const box = $("#tv-chart", el);
+    if (box) {
+      // Draw at 2/3 size and let the SVG scale up, so labels read from across the room.
+      const k = 1.45;
+      box.innerHTML = raceChart(rc, box.clientWidth / k, box.clientHeight / k);
+      const svg = box.querySelector("svg");
+      svg.removeAttribute("width"); svg.removeAttribute("height");
+    }
     S.flash.clear();
   }
 

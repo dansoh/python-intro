@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0a3622">
+  <meta name="theme-color" content="#081a12">
   <title>Leaderboard</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a3622'/%3E%3Cpath d='M11 6v21' stroke='%23f7f1dc' stroke-width='2.2' stroke-linecap='round'/%3E%3Cpath d='M12 6l12 4.5L12 15z' fill='%23f4c430'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -27,22 +27,39 @@
           <span class="brand-sub" id="tournament-subtitle">Live Tournament Scoring</span>
         </span>
       </a>
-      <div class="live" id="live" data-state="connecting" title="Connection status">
-        <span class="live-dot" aria-hidden="true"></span>
-        <span class="live-label" id="live-label">Connecting</span>
+      <!-- Primary sections: a segmented switcher in the header on desktop, a frosted bottom tab bar on phones. -->
+      <nav class="tabs" aria-label="Sections">
+        <a href="#/board" data-view="board">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>
+          <span class="tab-long">Leaderboard</span><span class="tab-short">Board</span>
+        </a>
+        <a href="#/skins" data-view="skins" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9M14.6 9.4c-.5-.8-1.5-1.3-2.6-1.3-1.5 0-2.6.8-2.6 1.9 0 2.6 5.4 1.4 5.4 4.1 0 1.1-1.2 1.9-2.8 1.9-1.2 0-2.2-.5-2.7-1.4"/></svg>
+          <span>Skins</span>
+        </a>
+        <a href="#/recap" data-view="recap" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.5c3-1 4-6.5 7-6.5s3 4 6 4 3.5-5 5-7.5"/><path d="M3 21h18"/></svg>
+          <span>Recap</span>
+        </a>
+        <a href="#/play" data-view="play">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 21V3.5"/><path d="M7.5 4 18 8l-10.5 4"/><ellipse cx="7" cy="21" rx="4" ry="1"/></svg>
+          <span class="tab-play">My Round</span>
+        </a>
+      </nav>
+      <div class="hdr-actions">
+        <a class="hdr-join" href="#/join" data-view="join" aria-label="Join">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="3.6"/><path d="M3.5 20c.6-3.6 3.3-5.6 6.5-5.6 1.4 0 2.6.3 3.6 1M18 13.5v7M14.5 17h7"/></svg>
+          <span class="hdr-join-label">Join</span>
+        </a>
+        <div class="live" id="live" data-state="connecting" title="Connection status">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span class="live-label" id="live-label">Connecting</span>
+        </div>
+        <a class="hdr-icon" href="#/admin" data-view="admin" aria-label="Admin">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        </a>
       </div>
     </div>
-    <nav class="tabs" aria-label="Sections">
-      <a href="#/board" data-view="board"><span class="tab-long">Leaderboard</span><span class="tab-short">Board</span></a>
-      <a href="#/skins" data-view="skins" hidden>Skins</a>
-      <a href="#/recap" data-view="recap" hidden>Recap</a>
-      <a href="#/play" data-view="play">My Round</a>
-      <a href="#/join" data-view="join">Join</a>
-      <a href="#/admin" data-view="admin" class="tab-admin" aria-label="Admin">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7zm7.4-2.5.1-1-.1-1 2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1l-.4-2.7h-4l-.4 2.7c-.6.2-1.2.6-1.7 1l-2.5-1-2 3.5L4.6 11l-.1 1 .1 1-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.8 1.7 1l.4 2.7h4l.4-2.7c.6-.2 1.2-.6 1.7-1l2.5 1 2-3.5z"/></svg>
-        <span>Admin</span>
-      </a>
-    </nav>
   </header>
 
   <main id="main" class="main">

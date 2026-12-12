@@ -35,6 +35,7 @@
     view: null,
     mode: store.get("lb.mode", "gross"),
     sort: store.get("lb.sort", { key: "topar", dir: 1 }), // each viewer's own leaderboard sort
+    recapRound: null, // which round the Recap page shows (null = the latest one finished)
     viewRound: null, // multi-day: which round the board shows hole by hole (null = the latest being played)
     expanded: new Set(),
     ranks: new Map(),      // playerId -> last numeric rank, for movement arrows
@@ -315,7 +316,7 @@
       history.replaceState(null, "", "#/play");
       view = "play";
     }
-    if (!["board", "skins", "play", "join", "admin", "tv"].includes(view)) view = "board";
+    if (!["board", "skins", "recap", "play", "join", "admin", "tv"].includes(view)) view = "board";
     if (view === "skins" && S.state && !S.state.tournament.skins) view = "board";
     if (view === "play" && !S.devicePlayers.length) view = "join";
     if (view === "join" && S.devicePlayers.length >= MAX_PER_PHONE) view = "play";
@@ -353,6 +354,7 @@
     joinTab.textContent = S.devicePlayers.length ? "Add" : "Join";
     joinTab.hidden = S.devicePlayers.length >= MAX_PER_PHONE;
     $('.tabs a[data-view="skins"]').hidden = !t.skins;
+    $('.tabs a[data-view="recap"]').hidden = !recapRounds(S.state).length;
     if (S.view === "skins" && !t.skins) location.hash = "#/board";
     renderLive();
   }
@@ -381,7 +383,7 @@
       if (el && !el.innerHTML) el.innerHTML = `<div class="loading"><span class="spinner"></span> Loading the leaderboard…</div>`;
       return;
     }
-    ({ board: renderBoard, skins: renderSkins, play: renderPlay, join: renderJoin, admin: renderAdmin, tv: renderTv })[S.view](entering);
+    ({ board: renderBoard, skins: renderSkins, recap: renderRecap, play: renderPlay, join: renderJoin, admin: renderAdmin, tv: renderTv })[S.view](entering);
   }
 
   // ----- Leaderboard -----
@@ -917,6 +919,190 @@
         <h3 class="feed-title">Hole by hole</h3>
         <ol class="sk-holes">${skinsHoleRows(sk, holeRow)}</ol>
       </div>`;
+  }
+
+  // ----- Round recap -----
+  // Series colors (validated categorical palette, fixed order: a team keeps its color everywhere).
+  const SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+
+  // Rounds someone has finished (or every round once the board is final): those get a recap.
+  function recapRounds(state) {
+    const units = boardUnits(state).filter((u) => u.scores.some((x) => x != null));
+    if (!units.length) return [];
+    const nr = state.tournament.rounds || 1, len = state.tournament.pars.length / nr;
+    return Array.from({ length: nr }, (_, k) => k).filter((k) =>
+      state.tournament.locked ? units.some((u) => u.scores.slice(k * len, (k + 1) * len).some((x) => x != null))
+        : units.some((u) => u.scores.slice(k * len, (k + 1) * len).every((x) => x != null)));
+  }
+
+  function computeRecap(state, rd) {
+    const t = state.tournament, len = roundLen(), a = rd * len;
+    const units = boardUnits(state).filter((u) => u.scores.some((x) => x != null));
+    const color = new Map(boardUnits(state).map((u, i) => [u.id, SERIES[i % SERIES.length]]));
+    const toParThrough = (u, end) => u.scores.slice(0, end).reduce((s, x, i) => s + (x == null ? 0 : x - t.pars[i]), 0);
+    // The race: each unit's running tournament score, hole by hole through this round.
+    const series = units.map((u) => {
+      let v = toParThrough(u, a);
+      const pts = [{ h: 0, v }];
+      for (let j = 0; j < len; j++) {
+        const x = u.scores[a + j];
+        if (x == null) continue;
+        v += x - t.pars[a + j];
+        pts.push({ h: j + 1, v });
+      }
+      return { u, pts, color: color.get(u.id), end: pts[pts.length - 1] };
+    }).filter((s) => s.pts.length > 1);
+    // Lead changes: the sole leader after a hole differs from the last sole leader.
+    const changes = []; let lastLeader = null;
+    for (let h = 1; h <= len; h++) {
+      const at = series.map((s) => ({ s, p: s.pts.find((p) => p.h === h) })).filter((x) => x.p);
+      if (at.length < 2) continue;
+      const best = Math.min(...at.map((x) => x.p.v));
+      const leaders = at.filter((x) => x.p.v === best);
+      if (leaders.length !== 1) continue;
+      const id = leaders[0].s.u.id;
+      if (lastLeader && id !== lastLeader) changes.push({ h, s: leaders[0].s, v: best });
+      lastLeader = id;
+    }
+    // Round stats per unit, and for the field.
+    const rows = units.map((u) => {
+      const sc = u.scores.slice(a, a + len), pr = t.pars.slice(a, a + len);
+      const played = sc.filter((x) => x != null).length;
+      const c = { u, played, gross: 0, toPar: 0, eagles: 0, birdies: 0, pars: 0, bogeys: 0, worse: 0, color: color.get(u.id) };
+      sc.forEach((x, j) => {
+        if (x == null) return;
+        const d = x - pr[j];
+        c.gross += x; c.toPar += d;
+        if (x === 1 || d <= -2) c.eagles++; else if (d === -1) c.birdies++; else if (d === 0) c.pars++; else if (d === 1) c.bogeys++; else c.worse++;
+      });
+      c.after = toParThrough(u, a + len);
+      return c;
+    }).filter((c) => c.played);
+    const field = rows.reduce((f, c) => ({ eagles: f.eagles + c.eagles, birdies: f.birdies + c.birdies, bogeys: f.bogeys + c.bogeys + c.worse }), { eagles: 0, birdies: 0, bogeys: 0 });
+    // Holes by how they played (average to par across the field).
+    const holes = Array.from({ length: len }, (_, j) => {
+      const xs = units.map((u) => u.scores[a + j]).filter((x) => x != null);
+      return xs.length ? { j, par: t.pars[a + j], avg: xs.reduce((s, x) => s + x - t.pars[a + j], 0) / xs.length, n: xs.length } : null;
+    }).filter(Boolean);
+    // Only holes that actually played over (or under) par make these lists.
+    const toughest = holes.filter((hh) => hh.avg > 0).sort((x, y) => y.avg - x.avg).slice(0, 3);
+    const easiest = holes.filter((hh) => hh.avg < 0).sort((x, y) => x.avg - y.avg).slice(0, 3);
+    const shots = [];
+    units.forEach((u) => u.scores.slice(a, a + len).forEach((x, j) => {
+      if (x != null && (x === 1 || x - t.pars[a + j] <= -2)) shots.push({ u, j, x, par: t.pars[a + j] });
+    }));
+    const standings = [...rows].sort((x, y) => x.after - y.after);
+    const done = rows.filter((c) => c.played === len);
+    const low = done.length ? done.reduce((m, c) => (c.gross < m.gross ? c : m)) : null;
+    return { rd, len, series, changes, rows, field, toughest, easiest, shots, standings, low, finished: done.length, total: rows.length };
+  }
+
+  // Running-score race chart: one line per team, better scores at the top, lead changes marked.
+  function raceChart(rc, width) {
+    const W = Math.max(300, Math.round(width)), H = W < 500 ? 260 : 320;
+    const m = { l: 34, r: W < 500 ? 76 : 108, t: 14, b: 30 };
+    const pw = W - m.l - m.r, ph = H - m.t - m.b;
+    const vs = rc.series.flatMap((s) => s.pts.map((p) => p.v));
+    let lo = Math.min(0, ...vs), hi = Math.max(0, ...vs);
+    if (hi - lo < 4) { hi += 2; lo -= 2; }
+    const x = (h) => m.l + (h / rc.len) * pw;
+    const y = (v) => m.t + ((v - lo) / (hi - lo)) * ph; // lower (better) scores at the top
+    const step = hi - lo > 16 ? 5 : hi - lo > 8 ? 2 : 1;
+    let grid = "";
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+      grid += `<line class="rc-grid" x1="${m.l}" x2="${m.l + pw}" y1="${y(v)}" y2="${y(v)}"/><text class="rc-tick" x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${fmtToPar(v)}</text>`;
+    }
+    const xt = rc.len <= 9 ? 1 : 3;
+    for (let h = xt; h <= rc.len; h += xt) grid += `<text class="rc-tick" x="${x(h)}" y="${H - 10}" text-anchor="middle">${h}</text>`;
+    grid += `<text class="rc-tick" x="${x(0)}" y="${H - 10}" text-anchor="middle">${rc.rd > 0 ? "R" + rc.rd : "Start"}</text>`;
+    // End labels, nudged apart so they never collide.
+    const ends = rc.series.map((s) => ({ s, ly: y(s.end.v) })).sort((p, q) => p.ly - q.ly);
+    for (let i = 1; i < ends.length; i++) if (ends[i].ly - ends[i - 1].ly < 14) ends[i].ly = ends[i - 1].ly + 14;
+    const over = ends.length ? ends[ends.length - 1].ly - (m.t + ph + 6) : 0;
+    if (over > 0) ends.forEach((e) => { e.ly -= over; });
+    const lines = rc.series.map((s) => `<polyline class="rc-line" stroke="${s.color}" points="${s.pts.map((p) => `${x(p.h)},${y(p.v)}`).join(" ")}"/>`).join("");
+    const labels = ends.map((e) => `
+      <line class="rc-leader" x1="${x(e.s.end.h) + 4}" x2="${m.l + pw + 6}" y1="${y(e.s.end.v)}" y2="${e.ly}"/>
+      <circle cx="${x(e.s.end.h)}" cy="${y(e.s.end.v)}" r="3.5" fill="${e.s.color}" class="rc-ring"/>
+      <text class="rc-end" x="${m.l + pw + 10}" y="${e.ly + 4}"><tspan class="rc-end-name">${esc(e.s.u.name.length > 12 ? e.s.u.name.slice(0, 11) + "…" : e.s.u.name)}</tspan> ${fmtToPar(e.s.end.v)}</text>`).join("");
+    const marks = rc.changes.map((c) => `<circle class="rc-change rc-ring" cx="${x(c.h)}" cy="${y(c.v)}" r="5" fill="${c.s.color}"><title>Hole ${c.h}: ${esc(c.s.u.name)} takes the lead</title></circle>`).join("");
+    return `<svg class="race" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Running score by hole for each ${teamFormat() ? "team" : "player"} in round ${rc.rd + 1}; ${rc.changes.length} lead change${rc.changes.length === 1 ? "" : "s"}. The table below has the same numbers.">
+      ${grid}${lines}${marks}${labels}
+      <line class="rc-cross" x1="0" x2="0" y1="${m.t}" y2="${m.t + ph}" visibility="hidden"/>
+      <rect class="rc-hit" x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="transparent" data-l="${m.l}" data-w="${pw}"/>
+    </svg>`;
+  }
+
+  function renderRecap() {
+    const el = $("#view-recap");
+    const avail = recapRounds(S.state);
+    if (!avail.length) { location.hash = "#/board"; return; }
+    if (S.recapRound == null || !avail.includes(S.recapRound)) S.recapRound = avail[avail.length - 1];
+    const rc = computeRecap(S.state, S.recapRound);
+    const multi = roundCount() > 1;
+    const unit = teamFormat() ? "team" : "player";
+    const title = multi ? `Round ${rc.rd + 1} recap` : "Round recap";
+    const [first, second] = rc.standings;
+    const tiedTop = rc.standings.filter((c) => c.after === first.after);
+    const headline = tiedTop.length > 1
+      ? `${tiedTop.map((c) => esc(c.u.name)).join(" and ")} share the lead at ${fmtToPar(first.after)}`
+      : `${esc(first.u.name)} ${multi && rc.rd < roundCount() - 1 ? "leads" : "is on top"} at ${fmtToPar(first.after)}${second ? `, ${second.after - first.after} ahead of ${esc(second.u.name)}` : ""}`;
+    const holeRow = (hh) => `<li><span class="sk-hole"><b>${hh.j + 1}</b><small>Par ${hh.par}</small></span><span class="rc-hole-avg ${hh.avg > 0 ? "tp-over" : hh.avg < 0 ? "tp-under" : "tp-even"}">${hh.avg > 0 ? "+" : ""}${hh.avg.toFixed(2)}</span><span class="muted-inline">avg to par</span></li>`;
+    el.innerHTML = `
+      <div class="recap">
+        ${avail.length > 1 ? `<div class="chips" role="tablist" aria-label="Round">${avail.map((k) => `<button type="button" role="tab" class="chip" data-recap="${k}" aria-selected="${k === rc.rd}">Round ${k + 1}</button>`).join("")}</div>` : ""}
+        <div class="recap-hero">
+          <p class="eyebrow">${title}</p>
+          <h2>${headline}</h2>
+          <p>${rc.low ? `Low round: <b>${esc(rc.low.u.name)}</b> ${rc.low.gross} (${fmtToPar(rc.low.toPar)}).` : ""} ${rc.finished < rc.total ? `${rc.finished} of ${rc.total} ${unit}s have finished this round.` : ""}</p>
+        </div>
+        <div class="highlights recap-tiles">
+          <div class="hl"><span class="hl-label">Birdies</span><span class="hl-num">${rc.field.birdies}</span><span class="hl-foot">across the field</span></div>
+          <div class="hl"><span class="hl-label">Eagles or better</span><span class="hl-num">${rc.field.eagles}</span><span class="hl-foot">${rc.shots.length ? "see shots of the round" : "none this round"}</span></div>
+          <div class="hl"><span class="hl-label">Bogeys or worse</span><span class="hl-num">${rc.field.bogeys}</span><span class="hl-foot">across the field</span></div>
+          <div class="hl"><span class="hl-label">Lead changes</span><span class="hl-num">${rc.changes.length}</span><span class="hl-foot">${rc.changes.length ? `last on hole ${rc.changes[rc.changes.length - 1].h}` : "wire to wire"}</span></div>
+        </div>
+        <div class="board-card recap-chart-card">
+          <div class="board-bar"><div><h2 class="board-title">The race</h2><p class="board-meta">Running score after each hole${multi && rc.rd ? ", carrying earlier rounds" : ""}. Rings mark lead changes. Tap the chart for the standings at any hole.</p></div></div>
+          <div class="rc-legend">${rc.series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.u.name)}</span>`).join("")}</div>
+          <div class="rc-wrap" id="rc-wrap"><div class="rc-tip" id="rc-tip" hidden></div></div>
+          <table class="lb sk-table rc-table">
+            <thead><tr><th class="c-pos" scope="col">Pos</th><th class="c-player" scope="col">${unit === "team" ? "Team" : "Player"}</th><th scope="col">Round</th><th scope="col">Birdies+</th><th scope="col">Pars</th><th scope="col">Bogeys+</th><th class="c-tot" scope="col">${multi ? "Overall" : "To Par"}</th></tr></thead>
+            <tbody>${rc.standings.map((c, i) => `<tr>
+              <td class="c-pos">${rc.standings.findIndex((o) => o.after === c.after) + 1}</td>
+              <td class="c-player"><i class="rc-key" style="background:${c.color}"></i><span class="pname">${esc(c.u.name)}</span></td>
+              <td>${c.gross} <span class="${toParClass(c.toPar)}">(${fmtToPar(c.toPar)})</span>${c.played < rc.len ? ` <span class="muted-inline">thru ${c.played}</span>` : ""}</td>
+              <td>${c.birdies + c.eagles}</td><td>${c.pars}</td><td>${c.bogeys + c.worse}</td>
+              <td class="c-tot"><span class="${toParClass(c.after)}">${fmtToPar(c.after)}</span></td></tr>`).join("")}</tbody>
+          </table>
+        </div>
+        <div class="recap-holes">
+          <div><h3 class="feed-title">Toughest holes</h3><ol class="sk-holes">${rc.toughest.map(holeRow).join("") || `<li class="sk-open"><span class="sk-text muted-inline">No hole played over par.</span></li>`}</ol></div>
+          <div><h3 class="feed-title">Easiest holes</h3><ol class="sk-holes">${rc.easiest.map(holeRow).join("") || `<li class="sk-open"><span class="sk-text muted-inline">No hole played under par.</span></li>`}</ol></div>
+        </div>
+        ${rc.shots.length ? `<h3 class="feed-title">Shots of the round</h3><ol class="sk-holes">${rc.shots.map((sh) => `<li class="sk-won"><span class="sk-hole"><b>${sh.j + 1}</b><small>Par ${sh.par}</small></span><span class="sk-text"><b>${esc(sh.u.name)}</b> made ${resultName(sh.x, sh.par).toLowerCase()}</span><span class="sk-badge won">${sh.x}</span></li>`).join("")}</ol>` : ""}
+      </div>`;
+    el.querySelectorAll("[data-recap]").forEach((b) => b.addEventListener("click", () => { S.recapRound = +b.dataset.recap; renderRecap(); }));
+    const wrap = $("#rc-wrap", el);
+    wrap.insertAdjacentHTML("afterbegin", raceChart(rc, wrap.clientWidth));
+    // Crosshair + tooltip: snaps to the nearest hole and lists everyone's score there.
+    const svg = wrap.querySelector("svg"), hit = svg.querySelector(".rc-hit"), cross = svg.querySelector(".rc-cross"), tip = $("#rc-tip", el);
+    const show = (evt) => {
+      const box = svg.getBoundingClientRect(), sx = svg.viewBox.baseVal.width / box.width;
+      const px = (evt.clientX - box.left) * sx, l = +hit.dataset.l, w = +hit.dataset.w;
+      const h = Math.max(0, Math.min(rc.len, Math.round(((px - l) / w) * rc.len)));
+      const at = rc.series.map((s) => ({ s, p: [...s.pts].reverse().find((p) => p.h <= h) })).filter((q) => q.p).sort((p, q) => p.p.v - q.p.v);
+      const cx = l + (h / rc.len) * w;
+      cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+      tip.innerHTML = `<b>${h ? `After hole ${h}` : "Start of round"}</b>${at.map((q) => `<span><i style="background:${q.s.color}"></i>${esc(q.s.u.name)}<em>${fmtToPar(q.p.v)}${q.p.h < h ? ` thru ${q.p.h}` : ""}</em></span>`).join("")}`;
+      tip.hidden = false;
+      const tx = cx / sx;
+      tip.style.left = `${Math.min(Math.max(tx - tip.offsetWidth / 2, 0), box.width - tip.offsetWidth)}px`;
+    };
+    const hide = () => { cross.setAttribute("visibility", "hidden"); tip.hidden = true; };
+    hit.addEventListener("pointermove", show);
+    hit.addEventListener("pointerdown", show);
+    hit.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hide(); });
   }
 
   // ----- My Round -----

@@ -744,16 +744,13 @@ a { color: var(--gold); }
 
 .panel-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .panel-bar .section-title { margin: 0; }
-.half-toggle { display: none; }
+.half-toggle { display: none; flex-wrap: wrap; justify-content: flex-end; }
 .holes-toggle button { min-width: 44px; }
 .copy-nine { margin-top: 10px; }
 .half-toggle button { color: var(--on-green-soft); }
 @media (max-width: 760px) {
   .half-toggle { display: inline-flex; }
-  .grid-scroll[data-nine="0"] :is(.n1, .n2, .n3),
-  .grid-scroll[data-nine="1"] :is(.n0, .n2, .n3),
-  .grid-scroll[data-nine="2"] :is(.n0, .n1, .n3),
-  .grid-scroll[data-nine="3"] :is(.n0, .n1, .n2) { display: none; }
+  /* which nine is shown is set per course length by a small style block in the score panel */
   .admin .panel { padding: 14px 12px; }
   .grid th, .grid td { padding: 3px 1px; }
   .grid .g-name { min-width: 0; max-width: 60px; padding-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8rem; }
@@ -945,4 +942,41 @@ body.is-tv .main { max-width: none; padding: 24px 32px; }
   .lb .c-skins { width: 40px; }
   .lb .c-tot { width: 40px; }
   .lb thead th { letter-spacing: 0.06em; }
+}
+
+/* ---------- rounds ---------- */
+.course-pickers { display: flex; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 10px; }
+.picker { display: grid; gap: 6px; }
+.picker-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--on-green-soft); }
+.picker-label small { text-transform: none; letter-spacing: 0; font-weight: 500; opacity: 0.8; }
+.grid .rstart { border-left: 3px solid var(--augusta); }
+.grid .round-row th { background: var(--green-700); color: var(--gold); font-size: 0.72rem; letter-spacing: 0.12em; text-transform: uppercase; text-align: left; padding-left: 8px; }
+.course-copy { margin-top: 10px; }
+.card-round + .card-round { margin-top: 14px; }
+.card-round h4 { margin: 0 0 8px; font-family: var(--serif); font-weight: 400; font-size: 1.05rem; color: var(--augusta); }
+.card-round h4 span { font-family: var(--sans); font-size: 0.82rem; color: var(--ink-soft); margin-left: 6px; }
+.sk-holes li.sk-round { background: none; border: 0; padding: 10px 2px 2px; font-family: var(--serif); font-size: 1.05rem; color: var(--gold); }
+.lb .c-today { width: 64px; font-family: var(--serif); font-size: 1.1rem; font-weight: 700; }
+.lb thead .c-today { font-family: var(--sans); font-size: 0.68rem; }
+.lb .c-rd { width: 42px; font-weight: 700; font-size: 0.9rem; color: var(--ink); }
+.lb .c-rd.partial { color: var(--ink-soft); font-weight: 500; font-style: italic; }
+.lb thead .c-rd { font-size: 0.68rem; }
+.round-toggle button { min-width: 40px; }
+.board-bar { flex-wrap: wrap; }
+/* Multi-day: holes + R1/R2 need a wide screen; tablets get the compact board with round totals. */
+@media (max-width: 1199px) { .lb.multi .hc { display: none; } .lb.multi .c-player { min-width: 0; width: 100%; } }
+@media (max-width: 767px) { .lb.multi .c-rd { display: none; } }
+@media (max-width: 480px) { .lb .c-today { width: 50px; } }
+.round-chips { margin-bottom: -4px; }
+.hole-no span { white-space: nowrap; }
+/* Phones, multi-day: To Par + Today + Thru matter most; the stroke total is in the tap-open scorecard. */
+@media (max-width: 480px) { .lb.multi .c-tot { display: none; } }
+@media (max-width: 400px) {
+  .lb.multi thead th { letter-spacing: 0.03em; font-size: 0.62rem; }
+  .lb.multi .c-pos { width: 34px; padding-left: 8px; }
+  .lb.multi .c-topar { width: 54px; }
+  .lb.multi .c-today { width: 48px; }
+  .lb.multi .c-thru { width: 34px; }
+  .lb.multi .c-skins { width: 42px; }
+  .lb.multi .sort-arrow { display: none; }
 }

@@ -69,6 +69,10 @@ The Admin page shows a QR code for the site. Print it or put it on the first tee
   putts when the host turns on Track putts in Admin, handicap stroke hints per hole,
   running position and to-par. A scorekeeper can add up to 4 players on one
   phone and switch between them; only that phone can post those players' scores.
+- **Multi-day events** (Admin > Course > Rounds): e.g. 2 rounds of 18 for a
+  Saturday + Sunday event. The board shows To Par, Today, Thru, R1, R2 and Tot
+  like a tournament leaderboard, with an R1/R2 switch for the hole-by-hole view.
+  Holes are numbered 1-18 each round, and My Round shows "Round 2 · Hole 5".
 - **Teams and formats** (Admin > Tournament > Format, Admin > Teams): create
   teams, players pick theirs when they join (the host can move them).
   - *Scramble*: each team posts one score per hole; anyone on the team can enter it.

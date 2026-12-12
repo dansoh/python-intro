@@ -36,7 +36,8 @@ def asset_version():
 
 
 ASSET_VERSION = asset_version()
-HOLE_COUNTS = (9, 18, 27, 36)  # the course length is set by how many pars the host enters
+HOLE_COUNTS = (9, 18, 27, 36)  # holes per round; the course length is holes per round x rounds
+MAX_ROUNDS = 4
 DEFAULT_PARS = [4, 4, 4, 3, 5, 4, 3, 4, 5, 4, 3, 5, 4, 4, 5, 4, 3, 4]
 DEFAULT_STROKE_INDEX = [7, 3, 11, 15, 1, 9, 17, 5, 13, 8, 16, 2, 10, 4, 14, 6, 18, 12]
 MAX_EVENTS = 40
@@ -61,7 +62,8 @@ def new_state():
             "putts": False,
             "skins": False,
             "skinsTies": "carry",  # "carry": rolls to the next hole; "point": each tied side gets a whole skin; "split": tied sides share it
-            "format": "individual",  # "individual", "bestball" (low team score per hole) or "scramble" (one team score)
+            "format": "individual",
+            "rounds": 1,  # the pars list holds every round back to back  # "individual", "bestball" (low team score per hole) or "scramble" (one team score)
         },
         "players": [],
         "teams": [],  # scramble scores live on the team; other formats use the players' own scores
@@ -453,8 +455,15 @@ def api_admin(body):
     elif action == "setCourse":
         pars = body.get("pars")
         stroke_index = body.get("strokeIndex")
-        if not isinstance(pars, list) or len(pars) not in HOLE_COUNTS:
-            raise ApiError(HTTPStatus.BAD_REQUEST, "The course must be 9, 18, 27 or 36 holes.")
+        try:
+            rounds = int(body.get("rounds") or 1)
+        except (TypeError, ValueError):
+            rounds = 0
+        if not 1 <= rounds <= MAX_ROUNDS:
+            raise ApiError(HTTPStatus.BAD_REQUEST, f"Rounds must be 1 to {MAX_ROUNDS}.")
+        # pars covers every round back to back: e.g. 2 rounds of 18 = 36 pars.
+        if not isinstance(pars, list) or len(pars) % rounds or len(pars) // rounds not in HOLE_COUNTS:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Each round must be 9, 18, 27 or 36 holes.")
         holes = len(pars)
         pars = [clean_score(p, low=3, high=6, label="Par") for p in pars]
         if None in pars:
@@ -469,6 +478,7 @@ def api_admin(body):
         def fn(state, sec):
             state["tournament"]["pars"] = pars
             state["tournament"]["strokeIndex"] = stroke_index
+            state["tournament"]["rounds"] = rounds
             # Changing the course length keeps scores on holes that still exist.
             for p in state["players"] + state["teams"]:
                 for key in ("scores", "putts"):

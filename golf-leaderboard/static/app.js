@@ -9,6 +9,12 @@
   const NINE_LABELS = ["Out", "In", "3rd", "4th"];
   const holeCount = () => S.state.tournament.pars.length;
   const nineCount = () => holeCount() / 9;
+  // Multi-day events: the pars list holds every round back to back (2 rounds of 18 = 36 holes).
+  const roundCount = () => S.state?.tournament.rounds || 1;
+  const roundLen = () => holeCount() / roundCount();
+  const roundOf = (i) => Math.floor(i / roundLen());
+  const holeNo = (i) => (i % roundLen()) + 1; // hole number within its round
+  const holeLabel = (i) => (roundCount() > 1 ? `R${roundOf(i) + 1} · ${holeNo(i)}` : `${i + 1}`);
 
   // ---------- storage (never trusted to exist) ----------
   const store = {
@@ -29,6 +35,7 @@
     view: null,
     mode: store.get("lb.mode", "gross"),
     sort: store.get("lb.sort", { key: "topar", dir: 1 }), // each viewer's own leaderboard sort
+    viewRound: null, // multi-day: which round the board shows hole by hole (null = the latest being played)
     expanded: new Set(),
     ranks: new Map(),      // playerId -> last numeric rank, for movement arrows
     moves: new Map(),      // playerId -> +n / -n positions moved on last change
@@ -152,8 +159,10 @@
   function playerStats(p, t) {
     const { pars, strokeIndex } = t;
     let thru = 0, gross = 0, net = 0, toParG = 0, toParN = 0, putts = 0, puttHoles = 0;
-    let birdies = 0;
+    let birdies = 0, last = -1;
     const nines = Array.from({ length: pars.length / 9 }, () => null); // strokes per nine, null until one is played
+    const nr = t.rounds || 1, len = pars.length / nr;
+    const rounds = Array.from({ length: nr }, () => ({ played: 0, gross: 0, toPar: 0, toParN: 0 }));
     p.scores.forEach((s, i) => {
       if (s == null) return;
       thru++;
@@ -164,10 +173,16 @@
       toParN += s - strokes - pars[i];
       const k = Math.floor(i / 9);
       nines[k] = (nines[k] ?? 0) + s;
+      const rd = rounds[Math.floor(i / len)];
+      rd.played++; rd.gross += s; rd.toPar += s - pars[i]; rd.toParN += s - strokes - pars[i];
+      last = i;
       if (s - pars[i] <= -1) birdies++;
       if (puttsOn() && p.putts[i] != null) { putts += p.putts[i]; puttHoles++; }
     });
-    return { thru, gross, net, toParG, toParN, nines, putts: puttHoles ? putts : null, birdies };
+    // "Today" is the round of the latest hole played; a round counts as done once all its holes are in.
+    const cur = last < 0 ? 0 : Math.floor(last / len);
+    rounds.forEach((rd) => { rd.done = rd.played === len; });
+    return { thru, gross, net, toParG, toParN, nines, putts: puttHoles ? putts : null, birdies, rounds, cur, roundLen: len };
   }
 
   function computeBoard(state, mode, units = boardUnits(state)) {
@@ -194,9 +209,14 @@
 
   function thruLabel(r) {
     if (!r.thru) return "–";
+    if ((r.rounds?.length || 1) > 1) { // multi-day: holes played in today's round
+      const rd = r.rounds[r.cur];
+      return rd.done ? "F" : String(rd.played);
+    }
     if (r.thru === r.p.scores.length) return "F";
     return String(r.thru);
   }
+  const todayToPar = (r, mode) => { const rd = r.rounds[r.cur]; return mode === "net" ? rd.toParN : rd.toPar; };
 
   // ---------- network ----------
   async function api(path, body) {
@@ -414,6 +434,10 @@
       store.set("lb.sort", S.sort);
       renderBoard();
     }));
+    el.querySelectorAll("[data-view-round]").forEach((b) => b.addEventListener("click", () => {
+      S.viewRound = +b.dataset.viewRound;
+      renderBoard();
+    }));
     el.querySelectorAll("[data-sort-reset]").forEach((b) => b.addEventListener("click", () => {
       S.sort = { key: "topar", dir: 1 };
       store.set("lb.sort", S.sort);
@@ -433,12 +457,13 @@
 
   // Sorting: tap a header to sort by it, tap again to flip. Pos shows the tournament position, except
   // when sorted by Skins, where it shows the skins ranking instead.
-  const SORT_FIRST_DIR = { topar: 1, thru: -1, skins: -1, tot: 1, name: 1 };
+  const SORT_FIRST_DIR = { topar: 1, today: 1, thru: -1, skins: -1, tot: 1, name: 1 };
 
   function sortRows(rows, sort, skinsBy) {
     if (sort.key === "topar") return sort.dir === 1 ? rows : [...rows].sort((a, b) => (!a.thru !== !b.thru ? (a.thru ? -1 : 1) : 0) || (b.toPar - a.toPar) || a.p.name.localeCompare(b.p.name));
     const val = {
-      thru: (r) => r.thru,
+      thru: (r) => (roundCount() > 1 && r.thru ? r.cur * 1000 + r.rounds[r.cur].played : r.thru), // later round first
+      today: (r) => (r.thru ? todayToPar(r, effectiveMode()) : null),
       tot: (r) => (r.thru ? r.total : null),
       skins: (r) => skinsBy?.get(r.p.id)?.skins ?? null,
       name: (r) => r.p.name.toLowerCase(),
@@ -470,6 +495,10 @@
       return `<th class="${cls} sortable${on ? " sorted" : ""}" scope="col" aria-sort="${aria}"><button type="button" data-sort="${key}">${label}${on ? `<i class="sort-arrow">${sort.dir === 1 ? "▲" : "▼"}</i>` : ""}</button></th>`;
     };
     const isDefault = sort.key === "topar" && sort.dir === 1;
+    // Multi-day: hole-by-hole shows one round at a time (the latest being played unless picked).
+    const multi = roundCount() > 1;
+    const view = holeView(rows);
+    const shown = multi ? roundLen() : holeCount();
     return `
       <div class="board-card">
         <div class="board-bar">
@@ -482,29 +511,36 @@
               <button type="button" data-mode="gross" aria-pressed="${mode === "gross"}">Gross</button>
               <button type="button" data-mode="net" aria-pressed="${mode === "net"}">Net</button>
             </div>` : ""}
+          ${multi ? `
+            <div class="seg round-toggle" role="group" aria-label="Round shown hole by hole">
+              ${Array.from({ length: roundCount() }, (_, k) => `<button type="button" data-view-round="${k}" aria-pressed="${k === view.round}">R${k + 1}</button>`).join("")}
+            </div>` : ""}
         </div>
         ${rows.length ? `
         <div class="board-scroll">
-          <table class="lb${holeCount() > 18 ? " many" : ""}${holeCount() > 27 ? " xmany" : ""}">
+          <table class="lb${shown > 18 ? " many" : ""}${shown > 27 ? " xmany" : ""}${multi ? " multi" : ""}">
             <thead>
               <tr>
                 <th class="c-pos" scope="col">${bySkins ? '<span class="pos-skins">Skins<br>Pos</span>' : "Pos"}</th>
                 ${head("name", Unit, "c-player")}
                 ${head("topar", "To Par", "c-topar")}
+                ${multi ? head("today", "Today", "c-today") : ""}
                 ${head("thru", "Thru", "c-thru")}
                 ${skinsBy ? head("skins", "Skins", "c-skins") : ""}
-                ${ninesHtml((k) => `${holeHeads(9 * k, 9 * k + 9)}<th class="hc c-sub" scope="col">${NINE_LABELS[k]}</th>`)}
+                ${viewNines(view, (k, a) => `${holeHeads(a, a + 9)}<th class="hc c-sub" scope="col">${NINE_LABELS[k]}</th>`)}
+                ${multi ? Array.from({ length: roundCount() }, (_, k) => `<th class="c-rd" scope="col">R${k + 1}</th>`).join("") : ""}
                 ${head("tot", mode === "net" && showModes ? "Net" : "Tot", "c-tot")}
                 <th class="c-chev" aria-hidden="true"></th>
               </tr>
               <tr class="par-row">
-                <td></td><td class="c-player">Par</td><td></td><td></td>${skinsBy ? "<td></td>" : ""}
-                ${ninesHtml((k) => { const np = t.pars.slice(9 * k, 9 * k + 9); return `${np.map((p) => `<td class="hc">${p}</td>`).join("")}<td class="hc c-sub">${sum(np)}</td>`; })}
+                <td></td><td class="c-player">Par</td><td></td>${multi ? '<td class="c-today"></td>' : ""}<td></td>${skinsBy ? "<td></td>" : ""}
+                ${viewNines(view, (k, a) => { const np = t.pars.slice(a, a + 9); return `${np.map((p) => `<td class="hc">${p}</td>`).join("")}<td class="hc c-sub">${sum(np)}</td>`; })}
+                ${multi ? Array.from({ length: roundCount() }, (_, k) => `<td class="c-rd">${sum(t.pars.slice(k * roundLen(), (k + 1) * roundLen()))}</td>`).join("") : ""}
                 <td class="c-tot">${coursePar}</td><td></td>
               </tr>
             </thead>
             <tbody>
-              ${sorted.map((r) => boardRow(r, t, { skinsBy, bySkins })).join("")}
+              ${sorted.map((r) => boardRow(r, t, { skinsBy, bySkins, view, mode })).join("")}
             </tbody>
           </table>
         </div>
@@ -535,15 +571,27 @@
       </div>`;
   }
 
+  // The holes shown hole by hole: all of them for a single round, or one round of a multi-day event.
+  function holeView(rows) {
+    if (roundCount() === 1) return { round: 0, start: 0, len: holeCount() };
+    const latest = Math.max(0, ...rows.filter((r) => r.thru).map((r) => r.cur));
+    const round = Math.min(S.viewRound ?? latest, roundCount() - 1);
+    return { round, start: round * roundLen(), len: roundLen() };
+  }
+  // fn(k, firstHoleIndex) for each nine in the view; k numbers the nines within the round (Out, In, ...).
+  const viewNines = (view, fn) => Array.from({ length: view.len / 9 }, (_, k) => fn(k, view.start + 9 * k)).join("");
+
   const ninesHtml = (fn) => Array.from({ length: nineCount() }, (_, k) => fn(k)).join("");
 
   function holeHeads(a, b) {
     let h = "";
-    for (let i = a; i < b; i++) h += `<th class="hc${i % 9 === 8 && i < holeCount() - 1 ? " nine" : ""}" scope="col">${i + 1}</th>`;
+    for (let i = a; i < b; i++) h += `<th class="hc${i % 9 === 8 && i < holeCount() - 1 ? " nine" : ""}" scope="col">${holeNo(i)}</th>`;
     return h;
   }
 
-  function boardRow(r, t, { skinsBy = null, bySkins = false } = {}) {
+  function boardRow(r, t, { skinsBy = null, bySkins = false, view = null, mode = effectiveMode() } = {}) {
+    const multi = roundCount() > 1;
+    view ||= { round: 0, start: 0, len: holeCount() };
     const p = r.p;
     const sk = skinsBy?.get(p.id);
     const pos = bySkins ? (sk?.skins ? sk.pos : "–") : r.pos;
@@ -561,7 +609,7 @@
       }
       return h;
     };
-    const cols = 4 + (skinsBy ? 1 : 0) + holeCount() + nineCount() + 2;
+    const cols = 4 + (multi ? 1 + roundCount() : 0) + (skinsBy ? 1 : 0) + view.len + view.len / 9 + 2;
     return `
       <tr class="row${open ? " open" : ""}${S.flash.has(p.id) ? " flash" : ""}${r.thru === holeCount() ? " finished" : ""}" data-id="${p.id}" tabindex="0" aria-expanded="${open}">
         <td class="c-pos">${esc(pos)}${bySkins ? "" : moveHtml}</td>
@@ -571,9 +619,11 @@
           ${p.isTeam ? `<span class="members">${p.members.map((m) => esc(m.name)).join(", ") || "No players yet"}</span>` : ""}
         </td>
         <td class="c-topar"><span class="${toParClass(r.toPar, r.thru > 0)}">${fmtToPar(r.toPar, r.thru > 0)}</span></td>
+        ${multi ? `<td class="c-today"><span class="${toParClass(todayToPar(r, mode), r.thru > 0)}">${fmtToPar(todayToPar(r, mode), r.thru > 0)}</span></td>` : ""}
         <td class="c-thru">${thruLabel(r)}</td>
         ${skinsBy ? `<td class="c-skins">${sk ? fmtSkins(sk.skins) : "–"}</td>` : ""}
-        ${ninesHtml((k) => `${cells(9 * k, 9 * k + 9)}<td class="hc c-sub">${r.nines[k] ?? ""}</td>`)}
+        ${viewNines(view, (k, a) => `${cells(a, a + 9)}<td class="hc c-sub">${r.nines[a / 9] ?? ""}</td>`)}
+        ${multi ? r.rounds.map((rd) => `<td class="c-rd${rd.done ? "" : " partial"}">${rd.played ? rd.gross : ""}</td>`).join("") : ""}
         <td class="c-tot">${r.thru ? r.total : ""}</td>
         <td class="c-chev" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></td>
       </tr>
@@ -586,7 +636,7 @@
       const holes = [], pars = [], scores = [], putts = [];
       const showPutts = puttsOn() && p.putts.some((x) => x != null);
       for (let i = a; i < b; i++) {
-        holes.push(`<th>${i + 1}</th>`);
+        holes.push(`<th>${holeNo(i)}</th>`);
         pars.push(`<td>${t.pars[i]}</td>`);
         const s = p.scores[i];
         const dots = strokesOn(hcp(p), t.strokeIndex[i], t.pars.length);
@@ -614,7 +664,15 @@
           <span><b>${st.birdies}</b> birdie${st.birdies === 1 ? "" : "s"} or better</span>
           ${st.putts != null ? `<span><b>${st.putts}</b> putts</span>` : ""}
         </div>
-        <div class="card-scroll">${ninesHtml((k) => half(9 * k, 9 * k + 9, NINE_LABELS[k]))}</div>
+        ${roundCount() > 1
+          ? Array.from({ length: roundCount() }, (_, rn) => {
+              const rd = st.rounds[rn], a0 = rn * roundLen();
+              return `<div class="card-round">
+                <h4>Round ${rn + 1}${rd.played ? ` <span>${rd.gross} · <b class="${toParClass(rd.toPar)}">${fmtToPar(rd.toPar)}</b>${rd.done ? "" : ` thru ${rd.played}`}</span>` : ` <span>not started</span>`}</h4>
+                <div class="card-scroll">${Array.from({ length: roundLen() / 9 }, (_, k) => half(a0 + 9 * k, a0 + 9 * k + 9, NINE_LABELS[k])).join("")}</div>
+              </div>`;
+            }).join("")
+          : `<div class="card-scroll">${ninesHtml((k) => half(9 * k, 9 * k + 9, NINE_LABELS[k]))}</div>`}
       </div>`;
   }
 
@@ -639,7 +697,7 @@
     holeDiff.forEach((h, i) => {
       if (!h.n) return;
       const avg = h.total / h.n;
-      if (!toughest || avg > toughest.avg) toughest = { hole: i + 1, avg };
+      if (!toughest || avg > toughest.avg) toughest = { hole: holeLabel(i), avg };
     });
     const leaderText = !started.length
       ? "Waiting to tee off"
@@ -680,7 +738,7 @@
             const cls = e.score === 1 || d <= -2 ? "ev-great" : d === -1 ? "ev-good" : d >= 2 ? "ev-bad" : "";
             return `<li class="${cls}">
               <span class="feed-mark"><span class="sc ${scoreClass(e.score, e.par)}">${e.score}</span></span>
-              <span class="ev-text"><b>${esc(e.name)}</b> ${d === -1 ? "birdied" : d <= -2 || e.score === 1 ? `made ${resultName(e.score, e.par).toLowerCase()} on` : d === 0 ? "parred" : `made ${resultName(e.score, e.par).toLowerCase()} on`} <span class="nowrap">No. ${e.hole + 1}</span></span>
+              <span class="ev-text"><b>${esc(e.name)}</b> ${d === -1 ? "birdied" : d <= -2 || e.score === 1 ? `made ${resultName(e.score, e.par).toLowerCase()} on` : d === 0 ? "parred" : `made ${resultName(e.score, e.par).toLowerCase()} on`} <span class="nowrap">No. ${roundCount() > 1 && e.hole < holeCount() ? `${holeNo(e.hole)} (R${roundOf(e.hole) + 1})` : e.hole + 1}</span></span>
               <time data-ts="${e.ts}">${timeAgo(e.ts)}</time>
             </li>`;
           }).join("")}
@@ -784,7 +842,7 @@
     if (!restOpen || firstOpen === sk.holes.length - 1) return sk.holes.map(holeRow).join("");
     const rest = sk.holes.length - firstOpen - 1;
     return sk.holes.slice(0, firstOpen + 1).map(holeRow).join("")
-      + `<li class="sk-open sk-rest"><span class="sk-text muted-inline">Holes ${firstOpen + 2}–${sk.holes.length} not played yet</span></li>`;
+      + `<li class="sk-open sk-rest"><span class="sk-text muted-inline">Holes ${holeLabel(firstOpen + 1)} to ${holeLabel(sk.holes.length - 1)} not played yet</span></li>`;
   }
 
   function renderSkins() {
@@ -830,7 +888,8 @@
           text = `<span class="muted-inline">Not played yet</span>`;
           badge = h.worth > 1 ? `<span class="sk-badge carry">Worth ${h.worth}</span>` : "";
       }
-      return `<li class="sk-${h.status}"><span class="sk-hole"><b>${h.i + 1}</b><small>Par ${par}</small></span><span class="sk-text">${text}</span>${badge}</li>`;
+      const roundHead = roundCount() > 1 && h.i % roundLen() === 0 ? `<li class="sk-round">Round ${roundOf(h.i) + 1}</li>` : "";
+      return `${roundHead}<li class="sk-${h.status}"><span class="sk-hole"><b>${holeNo(h.i)}</b><small>${roundCount() > 1 ? `R${roundOf(h.i) + 1} · ` : ""}Par ${par}</small></span><span class="sk-text">${text}</span>${badge}</li>`;
     };
     el.innerHTML = `
       <div class="skins">
@@ -951,13 +1010,17 @@
         </div>
         ${teamRow ? `<p class="team-line">Team ${esc(team.name)} best ball: <b class="${toParClass(teamRow.toPar, teamRow.thru > 0)}">${fmtToPar(teamRow.toPar, teamRow.thru > 0)}</b>${teamRow.thru ? ` · ${esc(teamRow.pos)} · thru ${thruLabel(teamRow)}` : " · not started"}</p>` : ""}
 
-        <div class="hole-strip" role="tablist" aria-label="Holes" style="--holes: ${t.pars.length}">
-          ${t.pars.map((hp, i) => `<button type="button" role="tab" class="hs ${scoreClass(card.scores[i], hp).replace("sc-", "r-")}${i === h ? " current" : ""}${card.scores[i] != null ? " done" : ""}" data-hole="${i}" aria-selected="${i === h}" aria-label="Hole ${i + 1}${card.scores[i] != null ? `, scored ${card.scores[i]}` : ""}">${i + 1}</button>`).join("")}
+        ${roundCount() > 1 ? `
+        <div class="chips round-chips" role="tablist" aria-label="Rounds">
+          ${Array.from({ length: roundCount() }, (_, k) => `<button type="button" role="tab" class="chip" data-play-round="${k}" aria-selected="${k === roundOf(h)}">Round ${k + 1}${me.rounds[k].done ? " ✓" : ""}</button>`).join("")}
+        </div>` : ""}
+        <div class="hole-strip" role="tablist" aria-label="Holes" style="--holes: ${roundLen()}">
+          ${t.pars.map((hp, i) => roundOf(i) !== roundOf(h) ? "" : `<button type="button" role="tab" class="hs ${scoreClass(card.scores[i], hp).replace("sc-", "r-")}${i === h ? " current" : ""}${card.scores[i] != null ? " done" : ""}" data-hole="${i}" aria-selected="${i === h}" aria-label="Hole ${holeLabel(i)}${card.scores[i] != null ? `, scored ${card.scores[i]}` : ""}">${holeNo(i)}</button>`).join("")}
         </div>
 
         <div class="hole-card${locked ? " is-locked" : ""}">
           <div class="hole-top">
-            <div class="hole-no"><span>Hole</span><b>${h + 1}</b></div>
+            <div class="hole-no"><span>${roundCount() > 1 ? `R${roundOf(h) + 1} · Hole` : "Hole"}</span><b>${holeNo(h)}</b></div>
             <div class="hole-info">
               <span class="hole-par">Par ${par}</span>
               <span class="hole-si">Stroke index ${t.strokeIndex[h]}${strokes > 0 ? ` · <b class="gets">you get ${strokes} stroke${strokes > 1 ? "s" : ""}</b>` : ""}</span>
@@ -989,6 +1052,8 @@
           ${saved != null && !locked ? `<button type="button" class="link-small clear-hole" data-clear>Clear this hole</button>` : ""}
         </div>
 
+        ${roundCount() > 1 && me.cur < roundCount() - 1 && me.rounds[me.cur].done && !me.rounds[me.cur + 1].played
+          ? `<div class="done-banner"><b>Round ${me.cur + 1} complete.</b> ${scramble ? "Your team" : "You"} shot <span class="${toParClass(me.rounds[me.cur].toPar)}">${fmtToPar(me.rounds[me.cur].toPar)}</span> today and ${fmtToPar(me.toPar)} overall. See you for Round ${me.cur + 2}.</div>` : ""}
         ${me.thru === holeCount() ? `<div class="done-banner"><b>Round complete.</b> ${scramble ? "Your team" : "You"} finished at <span class="${toParClass(me.toPar)}">${fmtToPar(me.toPar)}</span>. Head to the clubhouse.</div>` : ""}
 
         <div class="play-card">
@@ -1000,6 +1065,11 @@
     centerHoleStrip();
     el.querySelectorAll("[data-player]").forEach((b) => b.addEventListener("click", () => { setActive(b.dataset.player); renderPlay(); }));
     el.querySelector("[data-change-team]")?.addEventListener("click", () => { S.play.pickTeam = true; renderPlay(); });
+    el.querySelectorAll("[data-play-round]").forEach((b) => b.addEventListener("click", () => {
+      const a = +b.dataset.playRound * roundLen();
+      const open = card.scores.slice(a, a + roundLen()).findIndex((x) => x == null);
+      gotoHole(a + (open < 0 ? 0 : open));
+    }));
     el.querySelectorAll("[data-hole]").forEach((b) => b.addEventListener("click", () => gotoHole(+b.dataset.hole)));
     el.querySelector("[data-more]")?.addEventListener("click", () => {
       S.play.draft = Math.min(20, high ? value + 1 : par + 4);
@@ -1084,11 +1154,11 @@
     try {
       await api("/api/score", { playerId: p.id, token: cred.token, hole: h, score, putts });
       const par = S.state.tournament.pars[h];
-      if (score == null) toast(`Hole ${h + 1} cleared`);
+      if (score == null) toast(`Hole ${holeLabel(h)} cleared`);
       else {
         const d = score - par;
         const cheer = score === 1 ? "Drinks are on you." : d <= -2 ? "Take a bow." : d === -1 ? "Nice one." : d === 0 ? "Solid." : d === 1 ? "Shake it off." : "On to the next one.";
-        toast(`${resultName(score, par)} on ${h + 1}. ${cheer}`, d < 0 ? "good" : "");
+        toast(`${resultName(score, par)} on ${holeLabel(h)}. ${cheer}`, d < 0 ? "good" : "");
       }
       S.play.draft = null;
       S.play.draftPutts = undefined;
@@ -1483,18 +1553,20 @@
       <div class="panel-bar">
         <h3 class="section-title">Edit ${kind === "team" ? "team " : ""}scores</h3>
         ${players.length ? `<div class="seg half-toggle" role="group" aria-label="Holes shown">
-          ${ninesHtml((k) => `<button type="button" data-nine="${k}" aria-pressed="${S.adminNine === k}">${9 * k + 1}–${9 * k + 9}</button>`)}
+          ${ninesHtml((k) => `<button type="button" data-nine="${k}" aria-pressed="${S.adminNine === k}">${roundCount() > 1 ? `R${roundOf(9 * k) + 1} ` : ""}${holeNo(9 * k)}–${holeNo(9 * k + 8)}</button>`)}
         </div>` : ""}
       </div>
       ${!players.length && kind === "team" ? `<p class="muted">Add teams to edit their scramble scores.</p>` : ""}
       ${players.length ? `
+      <style>@media (max-width: 760px) {${Array.from({ length: nineCount() }, (_, k) =>
+        `.grid-scroll[data-nine="${k}"] :is(${Array.from({ length: nineCount() }, (_, j) => j).filter((j) => j !== k).map((j) => `.n${j}`).join(", ") || ".none"}) { display: none; }`).join("")}}</style>
       <div class="grid-scroll" data-nine="${S.adminNine}">
         <table class="grid">
-          <thead><tr><th class="g-name">${kind === "team" ? "Team" : "Player"}</th>${t.pars.map((_, i) => `<th class="n${Math.floor(i / 9)}">${i + 1}</th>`).join("")}</tr>
+          <thead><tr><th class="g-name">${kind === "team" ? "Team" : "Player"}</th>${t.pars.map((_, i) => `<th class="n${Math.floor(i / 9)}${roundCount() > 1 && i && i % roundLen() === 0 ? " rstart" : ""}" title="Hole ${holeLabel(i)}">${holeNo(i)}</th>`).join("")}</tr>
           <tr class="par-row"><td class="g-name">Par</td>${t.pars.map((p, i) => `<td class="n${Math.floor(i / 9)}">${p}</td>`).join("")}</tr></thead>
           <tbody>
             ${players.map((p) => `<tr><th class="g-name" scope="row">${esc(p.name)}</th>${p.scores.map((s, i) =>
-              `<td class="n${Math.floor(i / 9)}"><input class="gcell" inputmode="numeric" maxlength="2" data-kind="${kind}" data-pid="${p.id}" data-hole="${i}" value="${s ?? ""}" aria-label="${esc(p.name)} hole ${i + 1}"></td>`).join("")}</tr>`).join("")}
+              `<td class="n${Math.floor(i / 9)}"><input class="gcell" inputmode="numeric" maxlength="2" data-kind="${kind}" data-pid="${p.id}" data-hole="${i}" value="${s ?? ""}" aria-label="${esc(p.name)} hole ${holeLabel(i)}"></td>`).join("")}</tr>`).join("")}
           </tbody>
         </table>
       </div>
@@ -1560,28 +1632,46 @@
     const t = S.state.tournament;
     const pars = draft?.pars ?? t.pars;
     const si = draft?.strokeIndex ?? t.strokeIndex;
+    const rounds = draft?.rounds ?? (t.rounds || 1);
     const n = pars.length;
+    const per = n / rounds; // holes per round
     const el = $("#panel-course");
+    const label = rounds > 1 ? `${rounds} rounds × ${per} holes (${n} in all)` : `${n} holes`;
     el.innerHTML = `
       <div class="panel-bar">
         <h3 class="section-title">Course</h3>
-        <div class="seg holes-toggle" role="group" aria-label="Number of holes">
-          ${[9, 18, 27, 36].map((c) => `<button type="button" data-holes="${c}" aria-pressed="${c === n}">${c}</button>`).join("")}
+      </div>
+      <div class="course-pickers">
+        <div class="picker"><span class="picker-label">Holes per round</span>
+          <div class="seg holes-toggle" role="group" aria-label="Holes per round">
+            ${[9, 18, 27, 36].map((c) => `<button type="button" data-per="${c}" aria-pressed="${c === per}">${c}</button>`).join("")}
+          </div>
+        </div>
+        <div class="picker"><span class="picker-label">Rounds <small>e.g. 2 for Sat + Sun</small></span>
+          <div class="seg holes-toggle" role="group" aria-label="Rounds">
+            ${[1, 2, 3, 4].map((c) => `<button type="button" data-rounds="${c}" aria-pressed="${c === rounds}">${c}</button>`).join("")}
+          </div>
         </div>
       </div>
-      <p class="muted">${n} holes. Pars set the scoring. ${n > 18 ? "Holes past 18 start with the same pars as the first nine; change any that differ. " : ""}Stroke index (1 = hardest hole) is only used for handicap scoring.</p>
+      <p class="muted">${label}. Pars set the scoring. ${per > 18 ? "Holes past 18 start with the same pars as the first nine; change any that differ. " : ""}${rounds > 1 ? "Later rounds start as copies of Round 1. " : ""}Stroke index (1 = hardest hole) is only used for handicap scoring.</p>
       ${draft ? `<p class="locked-note">Not saved yet. Check the pars below, then tap Save course.</p>` : ""}
       <form id="course-form">
         <div class="grid-scroll">
           <table class="grid course">
-            <thead><tr><th class="g-name">Hole</th>${pars.map((_, i) => `<th>${i + 1}</th>`).join("")}<th>Tot</th></tr></thead>
+            <thead>
+              ${rounds > 1 ? `<tr class="round-row"><th class="g-name"></th>${Array.from({ length: rounds }, (_, r) => `<th colspan="${per}" class="rstart">Round ${r + 1}</th>`).join("")}<th></th></tr>` : ""}
+              <tr><th class="g-name">Hole</th>${pars.map((_, i) => `<th class="${i % per === 0 && i ? "rstart" : ""}">${(i % per) + 1}</th>`).join("")}<th>Tot</th></tr>
+            </thead>
             <tbody>
-              <tr><th class="g-name" scope="row">Par</th>${pars.map((p, i) => `<td><input class="gcell" name="par${i}" inputmode="numeric" maxlength="1" value="${p}" aria-label="Par hole ${i + 1}"></td>`).join("")}<td class="course-tot" id="par-total">${sum(pars)}</td></tr>
-              <tr><th class="g-name" scope="row">Index</th>${si.map((x, i) => `<td><input class="gcell" name="si${i}" inputmode="numeric" maxlength="2" value="${x}" aria-label="Stroke index hole ${i + 1}"></td>`).join("")}<td></td></tr>
+              <tr><th class="g-name" scope="row">Par</th>${pars.map((p, i) => `<td class="${i % per === 0 && i ? "rstart" : ""}"><input class="gcell" name="par${i}" inputmode="numeric" maxlength="1" value="${p}" aria-label="Par, round ${Math.floor(i / per) + 1} hole ${(i % per) + 1}"></td>`).join("")}<td class="course-tot" id="par-total">${sum(pars)}</td></tr>
+              <tr><th class="g-name" scope="row">Index</th>${si.map((x, i) => `<td class="${i % per === 0 && i ? "rstart" : ""}"><input class="gcell" name="si${i}" inputmode="numeric" maxlength="2" value="${x}" aria-label="Stroke index, round ${Math.floor(i / per) + 1} hole ${(i % per) + 1}"></td>`).join("")}<td></td></tr>
             </tbody>
           </table>
         </div>
-        ${n > 9 ? `<button type="button" class="btn btn-ghost btn-sm copy-nine" id="copy-nine">Same 9 each loop: copy <span class="nowrap">holes 1–9</span></button>` : ""}
+        <div class="btn-row course-copy">
+          ${per > 9 ? `<button type="button" class="btn btn-ghost btn-sm" id="copy-nine">Same 9 each loop: copy <span class="nowrap">holes 1–9</span></button>` : ""}
+          ${rounds > 1 ? `<button type="button" class="btn btn-ghost btn-sm" id="copy-round">Same course every round: copy <span class="nowrap">Round 1</span></button>` : ""}
+        </div>
         <div class="grid-foot">
           <span class="muted" id="nine-totals"></span>
           <button class="btn btn-gold" type="submit">Save course</button>
@@ -1592,34 +1682,44 @@
     const totals = () => {
       const ps = read("par").map((v) => +v || 0);
       $("#par-total", el).textContent = sum(ps);
-      $("#nine-totals", el).textContent = Array.from({ length: n / 9 }, (_, k) => `${NINE_LABELS[k]} ${sum(ps.slice(9 * k, 9 * k + 9))}`).join(" · ");
+      $("#nine-totals", el).textContent = rounds > 1
+        ? Array.from({ length: rounds }, (_, r) => `R${r + 1} ${sum(ps.slice(r * per, (r + 1) * per))}`).join(" · ")
+        : Array.from({ length: n / 9 }, (_, k) => `${NINE_LABELS[k]} ${sum(ps.slice(9 * k, 9 * k + 9))}`).join(" · ");
     };
     totals();
     form.addEventListener("input", totals);
+    // Build a new layout: round 1 keeps its pars, and new rounds start as copies of round 1.
+    const relayout = (newPer, newRounds) => {
+      const cur = read("par").map((v) => +v || 4);
+      const parAt = (r, h) => (newPer === per && r < rounds ? cur[r * per + h] : cur[h] ?? cur[h % per]);
+      const total = newPer * newRounds;
+      renderCourse({
+        pars: Array.from({ length: total }, (_, i) => parAt(Math.floor(i / newPer), i % newPer)),
+        strokeIndex: total === t.pars.length && newRounds === (t.rounds || 1) ? t.strokeIndex : spreadIndex(total, read("si").map(Number)),
+        rounds: newRounds,
+      });
+    };
+    el.querySelectorAll("[data-per]").forEach((b) => b.addEventListener("click", () => { if (+b.dataset.per !== per) relayout(+b.dataset.per, rounds); }));
+    el.querySelectorAll("[data-rounds]").forEach((b) => b.addEventListener("click", () => { if (+b.dataset.rounds !== rounds) relayout(per, +b.dataset.rounds); }));
     // For a 9-hole course played several times: every nine gets the same pars and difficulty order.
     $("#copy-nine", el)?.addEventListener("click", () => {
       const first = read("par").slice(0, 9);
-      renderCourse({
-        pars: Array.from({ length: n }, (_, i) => first[i % 9]),
-        strokeIndex: spreadIndex(n, read("si").map(Number)),
-      });
+      renderCourse({ pars: Array.from({ length: n }, (_, i) => first[i % 9]), strokeIndex: spreadIndex(n, read("si").map(Number)), rounds });
     });
-    el.querySelectorAll("[data-holes]").forEach((b) => b.addEventListener("click", () => {
-      const c = +b.dataset.holes;
-      if (c === n) return;
-      const cur = read("par").map((v) => +v || 4);
-      renderCourse({
-        pars: Array.from({ length: c }, (_, i) => cur[i] ?? cur[i % cur.length]),
-        strokeIndex: c === t.pars.length ? t.strokeIndex : spreadIndex(c, read("si").map(Number)),
-      });
-    }));
+    $("#copy-round", el)?.addEventListener("click", () => {
+      const first = read("par").slice(0, per);
+      renderCourse({ pars: Array.from({ length: n }, (_, i) => first[i % per]), strokeIndex: spreadIndex(n, read("si").map(Number)), rounds });
+    });
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const lost = S.state.players.filter((p) => p.scores.slice(n).some((x) => x != null)).length;
-      if (lost && !confirm(`Shortening the course to ${n} holes deletes scores past hole ${n} for ${lost} player${lost > 1 ? "s" : ""}. Continue?`)) return;
+      const cards = [...S.state.players, ...S.state.teams];
+      const lost = cards.filter((p) => p.scores.slice(n).some((x) => x != null)).length;
+      if (lost && !confirm(`Shortening the course to ${n} holes deletes scores past hole ${n} for ${lost} player${lost > 1 ? "s or teams" : " or team"}. Continue?`)) return;
+      if (rounds !== (t.rounds || 1) && cards.some((p) => p.scores.some((x) => x != null)) &&
+          !confirm("Scores already posted stay on the same hole numbers overall, so changing rounds can move them into a different round. Continue?")) return;
       try {
-        await adminApi("setCourse", { pars: read("par"), strokeIndex: read("si") });
-        toast(`Course saved: ${n} holes`, "good");
+        await adminApi("setCourse", { pars: read("par"), strokeIndex: read("si"), rounds });
+        toast(`Course saved: ${label}`, "good");
         renderCourse();
       } catch (ex) { adminError(ex); }
     });
@@ -1658,6 +1758,7 @@
     const t = state.tournament;
     const mode = effectiveMode();
     const rows = computeBoard(state, mode);
+    const tvView = holeView(rows); // multi-day: the TV shows the round being played now
     const perPage = Math.max(4, Math.floor((window.innerHeight - 260) / 64));
     const boardPages = Math.max(1, Math.ceil(rows.length / perPage));
     const sk = t.skins ? computeSkins(state) : null;
@@ -1690,8 +1791,8 @@
           ${sk.carry ? `<p class="tv-empty">${sk.carry} skin${sk.carry > 1 ? "s" : ""} carrying over</p>` : ""}` : `
           <table class="lb tv-lb">
             <thead>
-              <tr><th class="c-pos">Pos</th><th class="c-player">${teamFormat() ? "Team" : "Player"}</th><th class="c-topar">To Par</th><th class="c-thru">Thru</th>
-                ${holeHeads(0, holeCount())}<th class="c-tot">${mode === "net" ? "Net" : "Tot"}</th></tr>
+              <tr><th class="c-pos">Pos</th><th class="c-player">${teamFormat() ? "Team" : "Player"}</th><th class="c-topar">To Par</th>${roundCount() > 1 ? '<th class="c-today">Today</th>' : ""}<th class="c-thru">Thru</th>
+                ${holeHeads(tvView.start, tvView.start + tvView.len)}${roundCount() > 1 ? Array.from({ length: roundCount() }, (_, k) => `<th class="c-rd">R${k + 1}</th>`).join("") : ""}<th class="c-tot">${mode === "net" ? "Net" : "Tot"}</th></tr>
             </thead>
             <tbody>
               ${pageRows.map((r) => `
@@ -1699,8 +1800,10 @@
                   <td class="c-pos">${esc(r.pos)}</td>
                   <td class="c-player"><span class="pname">${esc(r.p.name)}</span></td>
                   <td class="c-topar"><span class="${toParClass(r.toPar, r.thru > 0)}">${fmtToPar(r.toPar, r.thru > 0)}</span></td>
+                  ${roundCount() > 1 ? `<td class="c-today"><span class="${toParClass(todayToPar(r, mode), r.thru > 0)}">${fmtToPar(todayToPar(r, mode), r.thru > 0)}</span></td>` : ""}
                   <td class="c-thru">${thruLabel(r)}</td>
-                  ${r.p.scores.map((s, i) => `<td class="hc${i % 9 === 8 && i < holeCount() - 1 ? " nine" : ""}">${s == null ? "" : `<span class="sc ${scoreClass(s, t.pars[i])}">${s}</span>`}</td>`).join("")}
+                  ${r.p.scores.slice(tvView.start, tvView.start + tvView.len).map((s, j) => { const i = tvView.start + j; return `<td class="hc${i % 9 === 8 && j < tvView.len - 1 ? " nine" : ""}">${s == null ? "" : `<span class="sc ${scoreClass(s, t.pars[i])}">${s}</span>`}</td>`; }).join("")}
+                  ${roundCount() > 1 ? r.rounds.map((rd) => `<td class="c-rd${rd.done ? "" : " partial"}">${rd.played ? rd.gross : ""}</td>`).join("") : ""}
                   <td class="c-tot">${r.thru ? r.total : ""}</td>
                 </tr>`).join("")}
             </tbody>

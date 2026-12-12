@@ -756,7 +756,7 @@ a { color: var(--gold); }
 .empty p { color: var(--on-green-soft); margin: 0 0 22px; }
 
 /* ---------- my round ---------- */
-.play { max-width: 560px; margin: 0 auto; display: grid; gap: 14px; }
+.play { max-width: 560px; margin: 0 auto; display: grid; gap: 10px; }
 .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
 .chip {
   flex: none;
@@ -836,9 +836,9 @@ a { color: var(--gold); }
 
 .hole-card {
   border-radius: 18px;
-  padding: 18px;
+  padding: 16px;
   display: grid;
-  gap: 16px;
+  gap: 12px;
   background:
     radial-gradient(90% 60% at 50% 0%, rgba(212, 175, 55, 0.07), transparent 70%),
     var(--panel);
@@ -870,8 +870,8 @@ a { color: var(--gold); }
   align-items: center;
   justify-content: center;
   gap: 20px;
-  min-height: 112px;
-  padding: 16px;
+  min-height: 84px;
+  padding: 10px 16px;
   border-radius: 16px;
   background: radial-gradient(120% 120% at 50% 0%, #fffdf6, var(--paper) 60%, var(--paper-2));
   color: var(--ink);
@@ -882,7 +882,7 @@ a { color: var(--gold); }
 .hero-score.pop .hero-name { animation: hero-fade 0.28s ease-out; }
 @keyframes hero-pop { 0% { transform: scale(0.72); opacity: 0.4; } 100% { transform: scale(1); opacity: 1; } }
 @keyframes hero-fade { 0% { opacity: 0; transform: translateY(4px); } 100% { opacity: 1; transform: none; } }
-.hero-mark { font-family: var(--serif); font-size: 3rem; line-height: 1; }
+.hero-mark { font-family: var(--serif); font-size: 2.6rem; line-height: 1; }
 .hero-mark.sc-birdie, .hero-mark.sc-bogey { border-width: 3px; }
 .hero-mark.sc-eagle, .hero-mark.sc-double { border-width: 3px; box-shadow: 0 0 0 4px var(--sc-gap), 0 0 0 7px currentColor; }
 .hero-mark.sc-double { box-shadow: 0 0 0 4px var(--sc-gap), 0 0 0 7px var(--ink-soft); }

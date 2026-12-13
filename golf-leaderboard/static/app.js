@@ -411,7 +411,7 @@
   // ---------- views ----------
   function renderView(entering) {
     // A race replay in progress holds live redraws of its page until it finishes (or is stopped).
-    if (!entering && S.state && ((S.view === "recap" && S.rcReplay?.active) || (S.view === "tv" && S.tvReplay?.running))) { S.replayPending = true; return; }
+    if (!entering && S.state && ((S.view === "recap" && S.rcReplays?.some((r) => r.active)) || (S.view === "tv" && S.tvReplay?.running))) { S.replayPending = true; return; }
     if (entering && S.view === "tv") S.tvLastPanel = null; // the first TV draw opens with a replay
     if (!S.state) {
       const el = $(`#view-${S.view}`);
@@ -1130,20 +1130,23 @@
   // The race: each team's running score hole by hole, better scores at the top.
   function raceChart(rc, width, height) {
     const W = Math.max(300, Math.round(width)), narrow = W < 520, H = height ? Math.max(200, Math.round(height)) : narrow ? 290 : 340;
+    // The strokes race plots to-par (lower is better, at the top); the skins race plots skins won
+    // (higher is better, also at the top). rc.fmt and rc.high switch between them.
+    const F = rc.fmt || fmtToPar, up = !!rc.high, k = rc.key || "";
     // Phones: the legend pills above carry full names, so finish badges shrink to a monogram + score
     // (score only if two monograms would collide) and never truncate against the card edge.
     // Wider screens get full names (up to 22 characters) with room reserved on the right for them.
     const monos = monograms(S.state);
     const badgeName = (s) => (!narrow ? (s.u.name.length > 22 ? s.u.name.slice(0, 21) + "…" : s.u.name) : monos.get(s.u.id) || "");
-    const pillW = (s) => { const n = badgeName(s); return Math.round(((n ? n.length + 1 : 0) + fmtToPar(s.end.v).length) * (narrow ? 7 : 7.4) + (narrow ? 18 : 26)); };
+    const pillW = (s) => { const n = badgeName(s); return Math.round(((n ? n.length + 1 : 0) + F(s.end.v).length) * (narrow ? 7 : 7.4) + (narrow ? 18 : 26)); };
     const m = { l: 34, r: Math.min(narrow ? 92 : Math.round(W * 0.3), Math.max(...rc.series.map(pillW), narrow ? 36 : 60) + (narrow ? 22 : 18)), t: 26, b: 34 };
     const pw = W - m.l - m.r, ph = H - m.t - m.b;
     const vs = rc.series.flatMap((s) => s.pts.map((p) => p.v));
     let lo = Math.min(0, ...vs), hi = Math.max(0, ...vs);
-    if (hi - lo < 4) { hi += 2; lo -= 2; }
+    if (up) { lo = 0; hi = Math.max(3, hi); } else if (hi - lo < 4) { hi += 2; lo -= 2; }
     lo -= 0.35; hi += 0.35; // breathing room so lanes and rings don't touch the edges
     const x = (h) => m.l + (h / rc.len) * pw;
-    const y = (v) => m.t + ((v - lo) / (hi - lo)) * ph;
+    const y = (v) => m.t + ((up ? hi - v : v - lo) / (hi - lo)) * ph;
     // Tie lanes: each team runs on its own fixed lane, a couple of pixels off the true score (by team
     // order), for the whole chart. Teams level with each other run side by side instead of covering
     // each other, and because a team's offset never changes, a steady streak stays dead flat however
@@ -1157,7 +1160,7 @@
     let grid = "";
     for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
       grid += `<line class="rc-grid${v === 0 ? " rc-par" : ""}" x1="${m.l}" x2="${m.l + pw}" y1="${y(v)}" y2="${y(v)}"/>`;
-      grid += `<text class="rc-tick${v < 0 ? " under" : ""}" x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${fmtToPar(v)}</text>`;
+      grid += `<text class="rc-tick${!up && v < 0 ? " under" : ""}" x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${F(v)}</text>`;
     }
     for (let k = 9; k < rc.len; k += 9) {
       grid += `<line class="rc-turn" x1="${x(k)}" x2="${x(k)}" y1="${m.t - 6}" y2="${m.t + ph}"/><text class="rc-turn-label" x="${x(k)}" y="${m.t - 10}" text-anchor="middle">Turn</text>`;
@@ -1168,7 +1171,7 @@
     grid += `<text class="rc-xlabel" x="${x(0)}" y="${H - 12}" text-anchor="middle">${rc.rd > 0 ? `R${rc.rd}` : "Start"}</text>`;
     for (let h = every; h <= rc.len; h += every) grid += `<text class="rc-xlabel" x="${x(h)}" y="${H - 12}" text-anchor="middle">${h}</text>`;
     // The sole leader at the finish gets a warm glow and a faint wash beneath the line.
-    const best = Math.min(...rc.series.map((s) => s.end.v));
+    const best = (up ? Math.max : Math.min)(...rc.series.map((s) => s.end.v));
     const leaders = rc.series.filter((s) => s.end.v === best);
     const leadId = leaders.length === 1 ? leaders[0].u.id : null;
     // Score badges. Teams that have finished the round dock at the right margin (nudged apart when
@@ -1197,26 +1200,26 @@
       const lead = s.u.id === leadId;
       const { bx, by, w } = badge.get(s.u.id);
       const bn = badgeName(s);
-      const label = `${bn ? `${esc(bn)} ` : ""}<tspan class="rc-badge-score">${fmtToPar(s.end.v)}</tspan>`;
+      const label = `${bn ? `${esc(bn)} ` : ""}<tspan class="rc-badge-score">${F(s.end.v)}</tspan>`;
       const changes = rc.changes.filter((c) => c.s.u.id === s.u.id).map((c) => {
         const cy = py(s, { h: c.h, v: c.v });
         return `<g class="rc-change" data-h="${c.h}"><circle cx="${x(c.h)}" cy="${cy}" r="10.5" style="fill:${s.color}" class="rc-halo"/><circle cx="${x(c.h)}" cy="${cy}" r="6.5" style="stroke:${s.color}" class="rc-ring"/><title>Hole ${c.h}: ${esc(s.u.name)} takes the lead</title></g>`;
       }).join("");
       return `<g class="rc-series${lead ? " rc-lead" : ""}" data-id="${s.u.id}">
-        ${lead ? `<path class="rc-wash" d="${path}L${pts[pts.length - 1].x},${m.t + ph}L${pts[0].x},${m.t + ph}Z"/>` : ""}
-        <path class="rc-line" d="${path}" style="stroke:${s.color}"${lead ? ' filter="url(#rc-glow)"' : ""}/>
+        ${lead ? `<path class="rc-wash" fill="url(#rc-wash${k})" d="${path}L${pts[pts.length - 1].x},${m.t + ph}L${pts[0].x},${m.t + ph}Z"/>` : ""}
+        <path class="rc-line" d="${path}" style="stroke:${s.color}"${lead ? ` filter="url(#rc-glow${k})"` : ""}/>
         ${changes}
         <path class="rc-connector" d="M${pts[pts.length - 1].x + 4},${pts[pts.length - 1].y}C${bx - 6},${pts[pts.length - 1].y},${bx - 10},${by},${bx},${by}" style="stroke:${s.color}"/>
         <circle class="rc-endpoint" cx="${pts[pts.length - 1].x}" cy="${pts[pts.length - 1].y}" r="3.5" style="fill:${s.color}"/>
         <rect class="rc-badge" x="${bx}" y="${by - 10}" width="${w}" height="20" rx="10" style="fill:${s.color}"/>
-        <text class="rc-badge-text" x="${bx + w / 2}" y="${by + 4}" text-anchor="middle" style="fill:${teamVar(s.slot, "-on")}">${label}<title>${esc(s.u.name)} ${fmtToPar(s.end.v)}</title></text>
+        <text class="rc-badge-text" x="${bx + w / 2}" y="${by + 4}" text-anchor="middle" style="fill:${teamVar(s.slot, "-on")}">${label}<title>${esc(s.u.name)} ${F(s.end.v)}</title></text>
       </g>`;
     }).join("");
     const lead = rc.series.find((s) => s.u.id === leadId);
-    return `<svg class="race" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Running score by hole for each ${teamFormat() ? "team" : "player"} in round ${rc.rd + 1}; ${rc.changes.length} lead change${rc.changes.length === 1 ? "" : "s"}. The table below has the same numbers.">
+    return `<svg class="race" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${rc.aria ? esc(rc.aria) : `Running score by hole for each ${teamFormat() ? "team" : "player"} in round ${rc.rd + 1}; ${rc.changes.length} lead change${rc.changes.length === 1 ? "" : "s"}. The table below has the same numbers.`}">
       <defs>
-        <filter id="rc-glow" x="-10%" y="-40%" width="120%" height="180%"><feDropShadow dx="0" dy="0" stdDeviation="2.6" flood-color="#f4c430" flood-opacity="0.55"/></filter>
-        ${lead ? `<linearGradient id="rc-wash" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:${lead.color};stop-opacity:0.16"/><stop offset="1" style="stop-color:${lead.color};stop-opacity:0"/></linearGradient>` : ""}
+        <filter id="rc-glow${k}" x="-10%" y="-40%" width="120%" height="180%"><feDropShadow dx="0" dy="0" stdDeviation="2.6" flood-color="#f4c430" flood-opacity="0.55"/></filter>
+        ${lead ? `<linearGradient id="rc-wash${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:${lead.color};stop-opacity:0.16"/><stop offset="1" style="stop-color:${lead.color};stop-opacity:0"/></linearGradient>` : ""}
       </defs>
       ${grid}
       <g class="rc-plot">${series}</g>
@@ -1294,7 +1297,7 @@
       }).sort((a, b) => a.hy - b.hy);
       heads.forEach(({ it, hx, hy, v }) => {
         it.dot.setAttribute("cx", hx); it.dot.setAttribute("cy", hy);
-        const txt = fmtToPar(v);
+        const txt = (rc.fmt || fmtToPar)(v);
         if (it.score.textContent !== txt) it.score.textContent = txt;
         const w = Math.round(it.text.getComputedTextLength() + it.pad);
         const bx = Math.min(hx + 12, vb.width - w - 4);
@@ -1309,7 +1312,7 @@
         });
       });
       // The sole leader at this moment wears a gold rim on its pill.
-      const best = Math.min(...heads.map((x) => x.v)), top = heads.filter((x) => x.v === best);
+      const best = (rc.high ? Math.max : Math.min)(...heads.map((x) => x.v)), top = heads.filter((x) => x.v === best);
       const now = top.length === 1 ? top[0].it : null;
       if (now !== leader) { items.forEach((it) => it.g.classList.toggle("rc-now-lead", it === now)); leader = now; }
       if (h !== lastHole) { lastHole = h; opts.onTick && opts.onTick(h, p); }
@@ -1363,9 +1366,65 @@
     return ctl;
   }
 
+  // The skins race: each side's running skins total after every settled hole of round rd, starting
+  // from what it carried in from earlier rounds. Same shape as computeRecap's series, so raceChart
+  // and raceReplay draw it; rc.high flips the scale so more skins sit higher.
+  function skinsRace(rd) {
+    const t = S.state.tournament;
+    if (!t.skins) return null;
+    const sk = computeSkins(S.state);
+    if (sk.field.length < 2) return null;
+    const len = roundLen();
+    const tot = new Map(sk.field.map((p) => [p.id, 0]));
+    const add = (id, x) => tot.set(id, Math.round((tot.get(id) + x) * 1e9) / 1e9);
+    const score = (h) => {
+      if (h.status === "won") add(h.leaders[0].id, h.value);
+      if (h.status === "split") h.leaders.forEach((p) => add(p.id, h.each));
+    };
+    sk.holes.slice(0, rd * len).forEach(score);
+    const pts = new Map(sk.field.map((p) => [p.id, [{ h: 0, v: tot.get(p.id) }]]));
+    let settled = 0;
+    for (const h of sk.holes.slice(rd * len, (rd + 1) * len)) {
+      if (!["won", "carry", "split"].includes(h.status)) break;
+      score(h); settled++;
+      sk.field.forEach((p) => pts.get(p.id).push({ h: settled, v: tot.get(p.id) }));
+    }
+    if (!settled) return null;
+    const series = sk.field.map((u) => {
+      const slot = teamSlot(S.state, u.id), ps = pts.get(u.id);
+      return { u, pts: ps, slot, color: teamVar(slot), dark: teamVar(slot, "-dk"), end: ps[ps.length - 1] };
+    });
+    const changes = []; let lastLeader = null;
+    for (let h = 0; h <= settled; h++) {
+      const at = series.map((x) => ({ x, v: x.pts[h].v })), best = Math.max(...at.map((a) => a.v));
+      const top = at.filter((a) => a.v === best);
+      if (best <= 0 || top.length !== 1) continue;
+      const id = top[0].x.u.id;
+      if (lastLeader && id !== lastLeader && h > 0) changes.push({ h, s: top[0].x, v: best });
+      lastLeader = id;
+    }
+    const unit = teamFormat() ? "team" : "player";
+    return {
+      rd, len, series, changes, high: true, fmt: fmtSkins, key: "sk",
+      aria: `Running skins total by hole for each ${unit} in round ${rd + 1}; ${changes.length} change${changes.length === 1 ? "" : "s"} at the top. The tally above has the same numbers.`,
+    };
+  }
+
+  // A race chart's spotlight pills, plot area and replay bar (wired up by mountRace).
+  function raceBlock(rc, unit) {
+    const F = rc.fmt || fmtToPar, dir = rc.high ? -1 : 1;
+    return `<div class="rc-legend" role="group" aria-label="Spotlight a ${unit}">${[...rc.series].sort((a, b) => dir * (a.end.v - b.end.v) || a.slot - b.slot).map((s) => `<button type="button" class="rc-pill${S.recapFocus === s.u.id ? " on" : ""}" data-focus="${s.u.id}" aria-pressed="${S.recapFocus === s.u.id}"><i style="background:${s.color}"></i><span>${esc(s.u.name)}</span><b>${F(s.end.v)}</b></button>`).join("")}</div>
+          <div class="rc-wrap"><div class="rc-tip" hidden></div></div>
+          <div class="rc-replay">
+            <button type="button" class="rc-play"${reduceMotion() ? " hidden" : ""}><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-play" d="M4.5 2.8v10.4a.6.6 0 0 0 .9.5l8.2-5.2a.6.6 0 0 0 0-1L5.4 2.3a.6.6 0 0 0-.9.5z"/><path class="i-pause" d="M4 2.5h2.8v11H4zM9.2 2.5H12v11H9.2z"/></svg><span>Replay</span></button>
+            <input type="range" class="rc-scrub" min="0" step="0.01" aria-label="Scrub through the round, hole by hole">
+            <span class="rc-hole" aria-live="off"></span>
+          </div>`;
+  }
+
   // Recap skins: who won what in this round, as a rack of coins (one per hole won, stamped with the
   // hole; a carryover win is a wider coin marked with its value), plus the round's key skins facts.
-  function recapSkins(rd) {
+  function recapSkins(rd, race) {
     const t = S.state.tournament;
     if (!t.skins) return "";
     const sk = computeSkins(S.state);
@@ -1400,6 +1459,10 @@
               <span class="rs-total"><b>${fmtSkins(r.total)}</b>${multi ? `<small>${fmtSkins(weekend.get(r.p.id) || 0)} total</small>` : ""}</span>
             </li>`).join("")}
           </ol>
+          ${race ? `<section class="rs-race" data-race="skins">
+            <header class="sk-matrix-head"><h3>Skins race</h3><span class="rs-race-note">Running total after each hole${multi && rd ? ", carrying earlier rounds" : ""}</span></header>
+            ${raceBlock(race, unit)}
+          </section>` : ""}
           <div class="sk-pot rs-facts">
             <div><span class="sk-pot-label">Biggest skin</span><b>${biggest ? `${crest(biggest.leaders[0].id, "xs")} No. ${holeNo(biggest.i)}${biggest.value > 1 ? ` <small>×${biggest.value}</small>` : ""}` : "–"}</b></div>
             <div><span class="sk-pot-label">${sk.carryMode ? "Ties carried" : "Tied holes"}</span><b>${sk.carryMode ? carried : holes.filter((h) => h.status === "split").length} <small>hole${(sk.carryMode ? carried : holes.filter((h) => h.status === "split").length) === 1 ? "" : "s"}</small></b></div>
@@ -1414,12 +1477,13 @@
 
   function renderRecap() {
     const el = $("#view-recap");
-    if (S.rcReplay) { S.rcReplay.stop(); S.rcReplay = null; }
+    (S.rcReplays || []).forEach((r) => r.stop()); S.rcReplays = [];
     S.replayPending = false;
     const avail = recapRounds(S.state);
     if (!avail.length) { location.hash = "#/board"; return; }
     if (S.recapRound == null || !avail.includes(S.recapRound)) S.recapRound = avail[avail.length - 1];
     const rc = computeRecap(S.state, S.recapRound);
+    const skRace = skinsRace(rc.rd);
     const multi = roundCount() > 1;
     const unit = teamFormat() ? "team" : "player";
     const title = multi ? `Round ${rc.rd + 1} recap` : "Round recap";
@@ -1449,16 +1513,10 @@
           <div class="rb"><span class="rb-label"><span class="lg-only">Bogeys or worse</span><span class="sm-only">Bogeys+</span></span><span class="rb-num">${rc.field.bogeys}</span><span class="rb-foot">field total</span></div>
           <div class="rb"><span class="rb-label"><span class="lg-only">Lead changes</span><span class="sm-only">Lead chg</span></span><span class="rb-num">${rc.changes.length}</span><span class="rb-foot">${rc.changes.length ? `last: hole ${rc.changes[rc.changes.length - 1].h}` : "wire to wire"}</span></div>
         </div>
-        ${recapSkins(rc.rd)}
-        <div class="board-card recap-chart-card">
+        ${recapSkins(rc.rd, skRace)}
+        <div class="board-card recap-chart-card" data-race="strokes">
           <div class="board-bar"><div><h2 class="board-title">The Race</h2><p class="board-meta">Running score after each hole${multi && rc.rd ? ", carrying earlier rounds" : ""}. Rings mark lead changes. Tap the chart for the standings at any hole, or replay it from the first tee.</p></div></div>
-          <div class="rc-legend" role="group" aria-label="Spotlight a ${unit}">${[...rc.series].sort((a, b) => a.end.v - b.end.v || a.slot - b.slot).map((s) => `<button type="button" class="rc-pill${S.recapFocus === s.u.id ? " on" : ""}" data-focus="${s.u.id}" aria-pressed="${S.recapFocus === s.u.id}"><i style="background:${s.color}"></i><span>${esc(s.u.name)}</span><b>${fmtToPar(s.end.v)}</b></button>`).join("")}</div>
-          <div class="rc-wrap" id="rc-wrap"><div class="rc-tip" id="rc-tip" hidden></div></div>
-          <div class="rc-replay">
-            <button type="button" class="rc-play" id="rc-play"${reduceMotion() ? " hidden" : ""}><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-play" d="M4.5 2.8v10.4a.6.6 0 0 0 .9.5l8.2-5.2a.6.6 0 0 0 0-1L5.4 2.3a.6.6 0 0 0-.9.5z"/><path class="i-pause" d="M4 2.5h2.8v11H4zM9.2 2.5H12v11H9.2z"/></svg><span>Replay</span></button>
-            <input type="range" class="rc-scrub" id="rc-scrub" min="0" step="0.01" aria-label="Scrub through the round, hole by hole">
-            <span class="rc-hole" id="rc-hole" aria-live="off"></span>
-          </div>
+          ${raceBlock(rc, unit)}
           <table class="lb sk-table rc-table">
             <thead><tr><th class="c-pos" scope="col">Pos</th><th class="c-player" scope="col">${unit === "team" ? "Team" : "Player"}</th><th scope="col">Round</th><th scope="col">Birdies+</th><th scope="col">Pars</th><th scope="col">Bogeys+</th><th class="c-tot" scope="col">${multi ? "Overall" : "To Par"}</th></tr></thead>
             <tbody>${rc.standings.map((c, i) => `<tr>
@@ -1480,10 +1538,16 @@
         </li>`).join("")}</ol></section>` : ""}
       </div>`;
     el.querySelectorAll("[data-recap]").forEach((b) => b.addEventListener("click", () => { S.recapRound = +b.dataset.recap; renderRecap(); }));
-    const wrap = $("#rc-wrap", el);
+    el.querySelectorAll("[data-race]").forEach((card) => S.rcReplays.push(mountRace(card, card.dataset.race === "skins" ? skRace : rc)));
+  }
+
+  // Draws a race into its card and wires the spotlight pills, the scrubber tooltip and the replay bar.
+  function mountRace(el, rc) {
+    const F = rc.fmt || fmtToPar, dir = rc.high ? -1 : 1;
+    const wrap = $(".rc-wrap", el);
     wrap.insertAdjacentHTML("afterbegin", raceChart(rc, wrap.clientWidth - 16));
     const svg = wrap.querySelector("svg"), hit = svg.querySelector(".rc-hit"), cross = svg.querySelector(".rc-cross");
-    const active = svg.querySelector(".rc-active"), tip = $("#rc-tip", el);
+    const active = svg.querySelector(".rc-active"), tip = $(".rc-tip", el);
     // Spotlight: a tapped pill keeps one team at full strength and dims the rest; hovering previews it.
     const spotlight = (id) => {
       svg.classList.toggle("has-focus", !!id);
@@ -1504,7 +1568,7 @@
       const h = Math.max(0, Math.min(rc.len, Math.round((((evt.clientX - box.left) * sx) - l) / w * rc.len)));
       const cx = l + (h / rc.len) * w;
       cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
-      const at = rc.series.map((s) => ({ s, p: lineY(s, h).p })).filter((q) => q.p).sort((a, b) => a.p.v - b.p.v || a.s.slot - b.s.slot);
+      const at = rc.series.map((s) => ({ s, p: lineY(s, h).p })).filter((q) => q.p).sort((a, b) => dir * (a.p.v - b.p.v) || a.s.slot - b.s.slot);
       active.innerHTML = at.filter((q) => q.p.h === h).map((q) => {
         const line = svg.querySelector(`.rc-series[data-id="${q.s.u.id}"] .rc-line`);
         // find the curve's y at this x by walking the path (exact even with tie lanes)
@@ -1513,7 +1577,7 @@
         const pt = line.getPointAtLength((a + b) / 2);
         return `<circle class="rc-dot" cx="${cx}" cy="${pt.y}" r="5" style="fill:${q.s.color}"/>`;
       }).join("");
-      tip.innerHTML = `<b>${h ? `After hole ${h}` : rc.rd ? `Start of round ${rc.rd + 1}` : "Start of round"}</b>${at.map((q) => `<span><i style="background:${q.s.dark}"></i>${esc(q.s.u.name)}<em>${fmtToPar(q.p.v)}${q.p.h < h ? `<small> thru ${q.p.h}</small>` : ""}</em></span>`).join("")}`;
+      tip.innerHTML = `<b>${h ? `After hole ${h}` : rc.rd ? `Start of round ${rc.rd + 1}` : "Start of round"}</b>${at.map((q) => `<span><i style="background:${q.s.dark}"></i>${esc(q.s.u.name)}<em>${F(q.p.v)}${q.p.h < h ? `<small> thru ${q.p.h}</small>` : ""}</em></span>`).join("")}`;
       tip.hidden = false;
       const px = cx / sx + (box.left - wrap.getBoundingClientRect().left), gap = 16; // crosshair x within the wrapper
       const left = h > rc.len * (2 / 3) ? px - gap - tip.offsetWidth : px + gap;
@@ -1524,15 +1588,14 @@
     hit.addEventListener("pointerdown", show);
     hit.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hide(); });
     // Replay: the button plays, pauses and resumes; the slider scrubs to any point in the round.
-    const btn = $("#rc-play", el), scrub = $("#rc-scrub", el), holeLbl = $("#rc-hole", el);
+    const btn = $(".rc-play", el), scrub = $(".rc-scrub", el), holeLbl = $(".rc-hole", el);
     const idleLabel = (n) => (n >= rc.len ? "Final" : `Thru ${n}`);
     const rp = raceReplay(svg, rc, {
       perHole: Math.max(380, Math.min(650, 11000 / rc.len)),
       onTick: (h) => { holeLbl.textContent = h ? `Hole ${h}` : "First tee"; },
       onState: () => sync(),
-      onDone: () => { sync(); if (S.replayPending && S.view === "recap") renderRecap(); },
+      onDone: () => { sync(); if (S.replayPending && S.view === "recap" && !S.rcReplays.some((r) => r.active)) renderRecap(); },
     });
-    S.rcReplay = rp;
     scrub.max = rp.maxH;
     const sync = () => {
       btn.classList.toggle("is-playing", rp.running);
@@ -1544,10 +1607,14 @@
     const follow = () => { if (rp.running) { scrub.value = rp.pos; rafScrub = requestAnimationFrame(follow); } };
     btn.addEventListener("click", () => {
       if (rp.running) rp.pause();
-      else { rp.play(); cancelAnimationFrame(rafScrub); rafScrub = requestAnimationFrame(follow); }
+      else {
+        (S.rcReplays || []).forEach((r) => { if (r !== rp && r.active) r.seek(r.maxH); }); // one race at a time
+        rp.play(); cancelAnimationFrame(rafScrub); rafScrub = requestAnimationFrame(follow);
+      }
     });
     scrub.addEventListener("input", () => { rp.seek(+scrub.value); const h = Math.floor(+scrub.value + 1e-6); if (rp.active) holeLbl.textContent = h ? `Hole ${h}` : "First tee"; });
     sync();
+    return rp;
   }
 
   // ----- My Round -----

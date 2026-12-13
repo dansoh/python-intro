@@ -1626,3 +1626,11 @@ body.is-tv .main { max-width: none; padding: 1.6vh 1.8vw; height: 100vh; }
   .rs-facts .sk-pot-label { white-space: normal; }
   .rs-matrix { padding: 10px 8px 12px; }
 }
+
+/* recap: skins race (the strokes race, flipped to running skins) */
+.rs-race { border-top: 1px solid var(--line-strong); padding-top: 12px; }
+.rs-race .sk-matrix-head { padding: 0 16px; }
+.rs-race-note { font-size: 0.78rem; color: var(--ink-soft); }
+@media (max-width: 560px) {
+  .rs-race .sk-matrix-head { padding: 0 12px; flex-wrap: wrap; gap: 2px 10px; }
+}
